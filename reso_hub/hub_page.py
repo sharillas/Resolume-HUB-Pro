@@ -4,16 +4,21 @@ import glob
 import os
 import socket
 import subprocess
+import sys
+import webbrowser
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QLabel,
                                QPushButton, QStackedWidget, QButtonGroup, QFrame,
                                QLineEdit, QComboBox, QListWidget, QTableWidget,
-                               QTableWidgetItem, QHeaderView, QScrollArea)
+                               QTableWidgetItem, QHeaderView, QScrollArea, QCheckBox)
 
-from . import actions, gpu, network, resolume, sysinfo
+from . import actions, gpu, network, platform_info, resolume, sysinfo
 from .gauge import RingGauge, CoreBars, ACCENT
 from .widgets import ReaderThread
+
+AJA_TOOLS_HINTS = ["AJA*.exe", "AJA*Installer*.exe"]
+AJA_URL = "https://www.aja.com/support/kona"
 
 BG = "#0E0E0E"
 CARD = "#1C1C1C"
@@ -110,6 +115,7 @@ class HubPage(QWidget):
         self.stack.addWidget(self._build_simple_card_page("displays"))
         self.stack.addWidget(self._build_simple_card_page("network"))
         self.stack.addWidget(self._build_simple_card_page("resolume"))
+        self.stack.addWidget(self._build_platform())
         self.stack.addWidget(self._build_manage(blindagem_widget, manage_scroll, manage_sections))
 
         self.tabs.buttons()[0].setChecked(True)
@@ -124,6 +130,8 @@ class HubPage(QWidget):
         self.refresh_net()
         self.refresh_displays()
         self.refresh_reso()
+        self.refresh_drives()
+        self.refresh_platform()
 
     def _build_sidebar(self):
         bar = QFrame()
@@ -187,7 +195,7 @@ class HubPage(QWidget):
         lay.setSpacing(28)
         self.tabs = QButtonGroup(self)
         self.tabs.setExclusive(True)
-        for i, nm in enumerate(["Dashboard", "Displays", "Network", "Resolume", "Manage"]):
+        for i, nm in enumerate(["Dashboard", "Displays", "Network", "Resolume", "Plataforma", "Manage"]):
             b = QPushButton(nm)
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
@@ -205,13 +213,15 @@ class HubPage(QWidget):
     def _on_tab(self, idx):
         self.stack.setCurrentIndex(idx)
         if idx == 0:
-            self.refresh_perf(); self.refresh_net()
+            self.refresh_perf(); self.refresh_net(); self.refresh_drives()
         elif idx == 1:
             self.refresh_displays()
         elif idx == 2:
             self.refresh_net()
         elif idx == 3:
             self.refresh_reso()
+        elif idx == 4:
+            self.refresh_platform()
 
     def _tick(self):
         if self.stack.currentIndex() == 0:
@@ -295,6 +305,13 @@ class HubPage(QWidget):
         _style_table(self.net_table)
         nl.addWidget(self.net_table)
         outer.addWidget(net_card)
+
+        drives_card, dl, _, _ = _card("Drives")
+        self.drives_table = QTableWidget(0, 4)
+        self.drives_table.setHorizontalHeaderLabels(["Disco", "Tipo", "Barramento", "Tamanho"])
+        _style_table(self.drives_table)
+        dl.addWidget(self.drives_table)
+        outer.addWidget(drives_card)
         outer.addStretch(1)
 
         scroll.setWidget(host)
@@ -432,7 +449,7 @@ class HubPage(QWidget):
 
     def _show_perf(self, data):
         cpu, ram, gpus_full, displays, all_gpus = data
-        self._populate_gpu_info(all_gpus, displays)
+        self._populate_gpu_info(all_gpus, displays, cpu.name)
         self.lbl_cpu_name.setText(cpu.name)
         self.g_cpu_usage.set_value(cpu.usage_pct)
         self.cpu_cores.set_values(cpu.cores)
@@ -454,9 +471,20 @@ class HubPage(QWidget):
             self.g_gpu_mem.set_unknown("—")
             self.g_gpu_temp.set_unknown("—")
 
-    def _populate_gpu_info(self, all_gpus, displays):
+    def _populate_gpu_info(self, all_gpus, displays, cpu_name=""):
         best = gpu.pick_best_gpu(all_gpus)
         self._best_gpu = best
+        golden = ("Regra de ouro: monitor de controlo na iGPU, saídas na dedicada (cablagem). "
+                  "O botão força o Resolume a renderizar na dedicada.")
+        has_integrated = any(g.get("integrated") for g in all_gpus)
+        if not has_integrated and platform_info.cpu_has_igpu(cpu_name):
+            self.gpu_rule_lbl.setStyleSheet("color:#E0A93B;font-size:10px;background:transparent;")
+            self.gpu_rule_lbl.setText("iGPU do CPU existe mas está INATIVA — ativa 'Integrated Graphics / "
+                                      "iGPU Multi-Monitor' no BIOS (e Primary Display = PCIe) para usar a "
+                                      "integrada na GUI. " + golden)
+        else:
+            self.gpu_rule_lbl.setStyleSheet("color:#7A7A7A;font-size:10px;background:transparent;")
+            self.gpu_rule_lbl.setText(golden)
         inuse = ""
         for d in displays:
             if d.primary:
@@ -543,6 +571,120 @@ class HubPage(QWidget):
             self.reso_table.setRowCount(1)
             self._put(self.reso_table, 0, 0, "Cache")
             self._put(self.reso_table, 0, 1, res.message)
+
+    def refresh_drives(self):
+        self._run(platform_info.read_drives, self._show_drives)
+
+    def _show_drives(self, drives):
+        self.drives_table.setRowCount(len(drives))
+        for r, d in enumerate(drives):
+            for c, v in enumerate([d["name"], d["type"] or "—", d["bus"] or "—", d["size"]]):
+                self._put(self.drives_table, r, c, v)
+
+    def _build_platform(self):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea{border:none;background:transparent;}")
+        host = QWidget()
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setSpacing(16)
+
+        bios_card, bl, _, _ = _card("BIOS & Motherboard")
+        self.bios_lbl = QLabel("—")
+        self.bios_lbl.setTextFormat(Qt.RichText)
+        self.bios_lbl.setStyleSheet("color:#DADADA;font-size:12px;background:transparent;")
+        bl.addWidget(self.bios_lbl)
+        lay.addWidget(bios_card)
+
+        igpu_card, il, _, _ = _card("GPU integrada (regra de ouro)")
+        self.igpu_lbl = QLabel("—")
+        self.igpu_lbl.setTextFormat(Qt.RichText)
+        self.igpu_lbl.setWordWrap(True)
+        self.igpu_lbl.setStyleSheet("color:#DADADA;font-size:12px;background:transparent;")
+        il.addWidget(self.igpu_lbl)
+        lay.addWidget(igpu_card)
+
+        chk_card, cl, _, _ = _card("Checklist de BIOS (este servidor)")
+        self._bios_items = [
+            "Integrated Graphics / iGPU Multi-Monitor = Enabled",
+            "Primary / Init Display = PCIe (placa dedicada)",
+            "C-States desativados",
+            "SpeedStep / EIST desativado",
+            "Perfil de energia = Performance",
+            "BIOS atualizado",
+        ]
+        self._bios_checks = {}
+        saved = platform_info.load_checklist(socket.gethostname())
+        for item in self._bios_items:
+            cb = QCheckBox(item)
+            cb.setChecked(bool(saved.get(item)))
+            cb.stateChanged.connect(self._save_bios_checklist)
+            cl.addWidget(cb)
+            self._bios_checks[item] = cb
+        lay.addWidget(chk_card)
+
+        aja_card, al, _, _ = _card("Software AJA (opcional)")
+        self.aja_lbl = QLabel("Para placas AJA (Kona/Io). Coloca o instalador em tools/ ao lado do Hub, "
+                              "ou usa o botão para abrir a página oficial da AJA.")
+        self.aja_lbl.setWordWrap(True)
+        self.aja_lbl.setStyleSheet(f"color:{MUTED};font-size:11px;background:transparent;")
+        al.addWidget(self.aja_lbl)
+        ajb = QPushButton("Instalar software AJA")
+        ajb.setStyleSheet(_btn_css())
+        ajb.clicked.connect(self.on_aja)
+        al.addWidget(ajb, 0, Qt.AlignLeft)
+        lay.addWidget(aja_card)
+
+        lay.addStretch(1)
+        scroll.setWidget(host)
+        return scroll
+
+    def _save_bios_checklist(self):
+        data = {k: cb.isChecked() for k, cb in self._bios_checks.items()}
+        platform_info.save_checklist(socket.gethostname(), data)
+
+    def refresh_platform(self):
+        self._run(lambda: (platform_info.read_bios(), gpu.read_all_gpus(), sysinfo.read_cpu()),
+                  self._show_platform)
+
+    def _show_platform(self, data):
+        bios, all_gpus, cpu = data
+        self.bios_lbl.setText(
+            f"BIOS: {bios['vendor']}  {bios['version']}  ({bios['date'] or '—'})<br>"
+            f"Motherboard: {bios['board_vendor']}  {bios['board_product']}")
+        has_integrated = any(g.get("integrated") for g in all_gpus)
+        capable = platform_info.cpu_has_igpu(cpu.name)
+        txt = (f"CPU: {cpu.name}<br>iGPU no CPU: {'Sim' if capable else 'Não'} &nbsp;·&nbsp; "
+               f"iGPU ativa: {'Sim' if has_integrated else 'Não'}")
+        if capable and not has_integrated:
+            txt += ("<br><span style='color:#E0A93B'>Para a regra de ouro: ativa Integrated Graphics / "
+                    "iGPU Multi-Monitor = Enabled e Primary Display = PCIe no BIOS, e liga o monitor de "
+                    "controlo a uma saída da motherboard.</span>")
+        self.igpu_lbl.setText(txt)
+
+    def _find_aja(self):
+        dirs = [os.path.join(os.path.dirname(sys.executable), "tools")]
+        if not getattr(sys, "frozen", False):
+            dirs.append(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "tools"))
+        for d in dirs:
+            for pat in AJA_TOOLS_HINTS:
+                hits = glob.glob(os.path.join(d, pat))
+                if hits:
+                    return hits[0]
+        return None
+
+    def on_aja(self):
+        exe = self._find_aja()
+        if exe:
+            try:
+                subprocess.Popen([exe], cwd=os.path.dirname(exe))
+                self.aja_lbl.setText("A iniciar o instalador AJA: " + os.path.basename(exe))
+                return
+            except OSError:
+                pass
+        webbrowser.open(AJA_URL)
+        self.aja_lbl.setText("Instalador AJA não encontrado em tools/. Abri a página oficial da AJA para download.")
 
     def _put(self, table, r, c, text):
         table.setItem(r, c, QTableWidgetItem(str(text)))
