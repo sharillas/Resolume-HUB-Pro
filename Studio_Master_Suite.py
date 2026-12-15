@@ -273,6 +273,9 @@ class MasterStudioOptimizer(QMainWindow):
 
         self.init_home_page()
         self.init_optimizer_page()
+        from reso_hub.hub_page import HubPage
+        self.hub_page = HubPage(self.optimizer_page)
+        self.stacked_widget.addWidget(self.hub_page)
         self.stacked_widget.setCurrentIndex(0)
 
     def init_home_page(self):
@@ -299,7 +302,7 @@ class MasterStudioOptimizer(QMainWindow):
         self.gpu_combo.setFixedWidth(450)
         self.gpu_combo.setFixedHeight(40)
 
-        btn_start = QPushButton("AVANÇAR PARA PAINEL DE BLINDAGEM")
+        btn_start = QPushButton("ABRIR RESO HUB")
         btn_start.setObjectName("btnAction")
         btn_start.setFixedWidth(450)
         btn_start.setFixedHeight(45)
@@ -537,7 +540,7 @@ class MasterStudioOptimizer(QMainWindow):
         scroll.setWidget(scroll_content)
         main_layout.addWidget(scroll)
 
-        self.stacked_widget.addWidget(page)
+        self.optimizer_page = page
 
     def go_to_optimizer(self):
         selected_idx = self.gpu_combo.currentIndex()
@@ -558,6 +561,7 @@ class MasterStudioOptimizer(QMainWindow):
             self.chk_gpu_power.setText("Forçar Máximo Desempenho Energético na GTX 1060 Mobile")
         
         self.resize(900, 950)
+        self.hub_page.nav.setCurrentRow(0)
         self.stacked_widget.setCurrentIndex(1)
 
     def go_back_home(self):
