@@ -161,6 +161,25 @@ def read_all_gpus():
     return out
 
 
+def read_gpu_usage_counters():
+    """Utilizacao por GPU fisica via contadores do Windows (iGPU/AMD/NVIDIA). {phys: pct}."""
+    script = ("$s=(Get-Counter '\\GPU Engine(*)\\Utilization Percentage' -ErrorAction SilentlyContinue)"
+              ".CounterSamples; $s | Group-Object { ($_.InstanceName -split '_phys_')[1] -split '_' | "
+              "Select-Object -First 1 } | ForEach-Object { [pscustomobject]@{ phys=$_.Name; "
+              "util=[math]::Round((($_.Group | Measure-Object CookedValue -Maximum).Maximum),1) } }")
+    try:
+        rows = run_ps_json(script)
+    except Exception:
+        return {}
+    out = {}
+    for r in rows:
+        try:
+            out[int(r.get("phys"))] = float(r.get("util") or 0)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 def read_gpus_full():
     """Metricas para o cartao GPU: usage/mem/temp por GPU NVIDIA. [] se nao houver."""
     smi = find_nvidia_smi()

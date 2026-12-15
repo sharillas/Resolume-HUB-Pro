@@ -96,3 +96,62 @@ def save_checklist(host, data):
         return True
     except OSError:
         return False
+
+
+def read_volumes():
+    """Volumes fixos (letra, label, tamanho, livre)."""
+    try:
+        rows = run_ps_json("Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | "
+                           "Select-Object DeviceID, VolumeName, Size, FreeSpace")
+    except Exception:
+        rows = []
+    out = []
+    for r in rows:
+        out.append({
+            "letter": r.get("DeviceID") or "",
+            "label": r.get("VolumeName") or "",
+            "size": fmt_size_gb(r.get("Size")),
+            "free": fmt_size_gb(r.get("FreeSpace")),
+        })
+    return out
+
+
+def benchmark_drive(root, size_mb=256):
+    """Teste simples de velocidade sequencial (escrita com fsync + leitura).
+
+    A leitura e influenciada pela cache do SO; a escrita e real (fsync).
+    """
+    import time
+    path = os.path.join(root if root.endswith(os.sep) else root + os.sep,
+                        f"_reso_speedtest_{os.getpid()}.tmp")
+    buf = b"\0" * (1024 * 1024)
+    try:
+        t0 = time.perf_counter()
+        with open(path, "wb", buffering=0) as f:
+            for _ in range(size_mb):
+                f.write(buf)
+            f.flush()
+            os.fsync(f.fileno())
+        wt = time.perf_counter() - t0
+        total = 0
+        t1 = time.perf_counter()
+        with open(path, "rb", buffering=0) as f:
+            while True:
+                chunk = f.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+        rt = time.perf_counter() - t1
+        return {
+            "ok": True,
+            "write_mbs": round(size_mb / wt, 1) if wt > 0 else 0,
+            "read_mbs": round((total / 1024 / 1024) / rt, 1) if rt > 0 else 0,
+            "msg": "",
+        }
+    except OSError as e:
+        return {"ok": False, "write_mbs": 0, "read_mbs": 0, "msg": str(e)}
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass

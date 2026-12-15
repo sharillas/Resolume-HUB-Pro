@@ -311,6 +311,19 @@ class HubPage(QWidget):
         self.drives_table.setHorizontalHeaderLabels(["Disco", "Tipo", "Barramento", "Tamanho"])
         _style_table(self.drives_table)
         dl.addWidget(self.drives_table)
+        test_row = QHBoxLayout()
+        self.vol_combo = QComboBox()
+        self.vol_combo.setStyleSheet("QComboBox{background:#1E1E1E;border:1px solid #333;"
+                                     "border-radius:6px;padding:6px 10px;color:#FFFFFF;}")
+        test_btn = QPushButton("Testar velocidade")
+        test_btn.setStyleSheet(_btn_css())
+        test_btn.clicked.connect(self.on_disk_test)
+        test_row.addWidget(self.vol_combo, 1)
+        test_row.addWidget(test_btn)
+        dl.addLayout(test_row)
+        self.disk_result = QLabel("Escreve/lê 256 MB para medir a velocidade sequencial do disco.")
+        self.disk_result.setStyleSheet(f"color:{MUTED};font-size:11px;background:transparent;")
+        dl.addWidget(self.disk_result)
         outer.addWidget(drives_card)
         outer.addStretch(1)
 
@@ -319,17 +332,6 @@ class HubPage(QWidget):
 
     def _build_resolume_tile(self):
         card, lay, title, _ = _card("RESOLUME", "")
-        self.arena_combo = QComboBox()
-        self.arena_combo.setStyleSheet(
-            "QComboBox{background:#1E1E1E;border:1px solid #333;border-radius:6px;"
-            "padding:6px 10px;color:#FFFFFF;}")
-        if self._arena:
-            for nm, _exe in self._arena:
-                self.arena_combo.addItem(nm)
-        else:
-            self.arena_combo.addItem("Resolume não encontrado")
-            self.arena_combo.setEnabled(False)
-        lay.addWidget(self.arena_combo)
 
         tile = QFrame()
         tile.setStyleSheet("QFrame{background:#161616;border:1px solid #2E2E2E;border-radius:8px;}")
@@ -339,15 +341,14 @@ class HubPage(QWidget):
         mark.setStyleSheet(f"color:{ACCENT};font-size:26px;background:transparent;")
         tl.addWidget(mark)
         txt = QVBoxLayout()
-        t1 = QLabel(self._arena[0][0] if self._arena else "—")
+        t1 = QLabel(self._arena[0][0] if self._arena else "Resolume não encontrado")
         t1.setStyleSheet("color:#FFFFFF;font-weight:bold;font-size:13px;background:transparent;")
-        t2 = QLabel("Start Resolume")
+        t2 = QLabel("Versão instalada" if self._arena else "instala o Resolume Arena")
         t2.setStyleSheet(f"color:{MUTED};font-size:11px;background:transparent;")
         txt.addWidget(t1)
         txt.addWidget(t2)
         tl.addLayout(txt)
         tl.addStretch(1)
-        self._arena_name_lbl = t1
         lay.addWidget(tile)
 
         btn = QPushButton("Start Resolume")
@@ -355,18 +356,38 @@ class HubPage(QWidget):
         btn.setEnabled(bool(self._arena))
         btn.clicked.connect(self.on_start_resolume)
         lay.addWidget(btn)
+
+        row = QHBoxLayout()
+        self._btn_alley = QPushButton("Start Alley")
+        self._btn_alley.setStyleSheet(_btn_css())
+        self._btn_alley.setEnabled(bool(self._sibling_exe("Alley.exe")))
+        self._btn_alley.clicked.connect(lambda: self._start_exe(self._sibling_exe("Alley.exe")))
+        self._btn_wire = QPushButton("Start Wire")
+        self._btn_wire.setStyleSheet(_btn_css())
+        self._btn_wire.setEnabled(bool(self._sibling_exe("Wire.exe")))
+        self._btn_wire.clicked.connect(lambda: self._start_exe(self._sibling_exe("Wire.exe")))
+        row.addWidget(self._btn_alley)
+        row.addWidget(self._btn_wire)
+        lay.addLayout(row)
         lay.addStretch(1)
         return card
 
-    def on_start_resolume(self):
+    def _sibling_exe(self, name):
         if not self._arena:
-            return
-        idx = max(0, self.arena_combo.currentIndex())
-        exe = self._arena[idx][1]
-        try:
-            subprocess.Popen([exe], cwd=os.path.dirname(exe))
-        except OSError:
-            pass
+            return None
+        p = os.path.join(os.path.dirname(self._arena[0][1]), name)
+        return p if os.path.exists(p) else None
+
+    def _start_exe(self, path):
+        if path:
+            try:
+                subprocess.Popen([path], cwd=os.path.dirname(path))
+            except OSError:
+                pass
+
+    def on_start_resolume(self):
+        if self._arena:
+            self._start_exe(self._arena[0][1])
 
     def _build_simple_card_page(self, kind):
         scroll = QScrollArea()
@@ -445,11 +466,12 @@ class HubPage(QWidget):
 
     def refresh_perf(self):
         self._run(lambda: (sysinfo.read_cpu(), sysinfo.read_ram(), gpu.read_gpus_full(),
-                           gpu.read_displays(), gpu.read_all_gpus()), self._show_perf)
+                           gpu.read_displays(), gpu.read_all_gpus(), gpu.read_gpu_usage_counters()),
+                  self._show_perf)
 
     def _show_perf(self, data):
-        cpu, ram, gpus_full, displays, all_gpus = data
-        self._populate_gpu_info(all_gpus, displays, cpu.name)
+        cpu, ram, gpus_full, displays, all_gpus, usage = data
+        self._populate_gpu_info(all_gpus, displays, cpu.name, usage)
         self.lbl_cpu_name.setText(cpu.name)
         self.g_cpu_usage.set_value(cpu.usage_pct)
         self.cpu_cores.set_values(cpu.cores)
@@ -467,11 +489,16 @@ class HubPage(QWidget):
             self.g_gpu_mem.set_value(g["mem"] or 0, f"{int(g['mem'] or 0)}%")
             self.g_gpu_temp.set_value(min(g["temp"] or 0, 100), f"{int(g['temp'] or 0)}°C")
         else:
-            self.g_gpu_usage.set_unknown("N/A")
+            u = usage.get(0)
+            if u is None:
+                self.g_gpu_usage.set_unknown("N/A")
+            else:
+                self.g_gpu_usage.set_value(u, f"{int(u)}%")
             self.g_gpu_mem.set_unknown("—")
             self.g_gpu_temp.set_unknown("—")
 
-    def _populate_gpu_info(self, all_gpus, displays, cpu_name=""):
+    def _populate_gpu_info(self, all_gpus, displays, cpu_name="", usage=None):
+        usage = usage or {}
         best = gpu.pick_best_gpu(all_gpus)
         self._best_gpu = best
         golden = ("Regra de ouro: monitor de controlo na iGPU, saídas na dedicada (cablagem). "
@@ -491,8 +518,11 @@ class HubPage(QWidget):
                 inuse = d.gpu
                 break
         lines = []
-        for g in all_gpus:
+        for i, g in enumerate(all_gpus):
             tags = []
+            u = usage.get(i)
+            if u is not None:
+                tags.append(f"uso {int(u)}%")
             if best and g["name"] == best["name"]:
                 tags.append("<b style='color:#00C2CB'>RECOMENDADA</b>")
             if inuse and (g["name"].lower() in inuse.lower() or inuse.lower() in g["name"].lower()):
@@ -573,13 +603,35 @@ class HubPage(QWidget):
             self._put(self.reso_table, 0, 1, res.message)
 
     def refresh_drives(self):
-        self._run(platform_info.read_drives, self._show_drives)
+        self._run(lambda: (platform_info.read_drives(), platform_info.read_volumes()), self._show_drives)
 
-    def _show_drives(self, drives):
+    def _show_drives(self, data):
+        drives, volumes = data
         self.drives_table.setRowCount(len(drives))
         for r, d in enumerate(drives):
             for c, v in enumerate([d["name"], d["type"] or "—", d["bus"] or "—", d["size"]]):
                 self._put(self.drives_table, r, c, v)
+        if self.vol_combo.count() == 0 and volumes:
+            for vol in volumes:
+                self.vol_combo.addItem(f"{vol['letter']} {vol['label']} ({vol['free']} livres)", vol["letter"])
+
+    def on_disk_test(self):
+        if self.vol_combo.count() == 0:
+            return
+        letter = self.vol_combo.currentData()
+        self.disk_result.setStyleSheet(f"color:{MUTED};font-size:11px;background:transparent;")
+        self.disk_result.setText(f"A testar {letter}\\ … (256 MB, aguarda alguns segundos)")
+        self._run(lambda l=letter: (l, platform_info.benchmark_drive(l + "\\", 256)), self._show_disk_test)
+
+    def _show_disk_test(self, data):
+        letter, res = data
+        if res["ok"]:
+            self.disk_result.setStyleSheet(f"color:{ACCENT};font-size:11px;background:transparent;")
+            self.disk_result.setText(f"{letter}  escrita {res['write_mbs']} MB/s · leitura {res['read_mbs']} "
+                                     "MB/s (leitura influenciada pela cache do SO)")
+        else:
+            self.disk_result.setStyleSheet("color:#E24B4A;font-size:11px;background:transparent;")
+            self.disk_result.setText(f"{letter}  falhou: {res['msg']}")
 
     def _build_platform(self):
         scroll = QScrollArea()
