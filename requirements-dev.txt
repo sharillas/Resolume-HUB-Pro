@@ -1,3 +1,4 @@
 pytest
 PySide6
 pycaw
+psutil

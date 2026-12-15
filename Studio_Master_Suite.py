@@ -108,7 +108,7 @@ class WorkerThread(QThread):
 class MasterStudioOptimizer(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Resolume & Pixera | Studio Master Control Suite v1.3 (Win 11 Pro Workstation)")
+        self.setWindowTitle("Resolume HUB Pro")
         self.resize(850, 700)
         
         self.setStyleSheet("""
@@ -284,7 +284,7 @@ class MasterStudioOptimizer(QMainWindow):
         layout.setAlignment(Qt.AlignCenter)
         layout.setSpacing(20)
 
-        title = QLabel("STUDIO SERVER CONTROL SUITE")
+        title = QLabel("RESOLUME HUB PRO")
         title.setFont(QFont("Segoe UI", 22, QFont.Bold))
         title.setStyleSheet("color: #FFFFFF; letter-spacing: 1px; background: transparent;")
         title.setAlignment(Qt.AlignCenter)

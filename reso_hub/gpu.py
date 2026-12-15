@@ -84,6 +84,33 @@ def read_gpus():
     return parse_nvidia_smi_csv(result.stdout)
 
 
+def read_gpus_full():
+    """Metricas para o cartao GPU: usage/mem/temp por GPU NVIDIA. [] se nao houver."""
+    smi = find_nvidia_smi()
+    if not smi:
+        return []
+    try:
+        result = subprocess.run(
+            [smi, "--query-gpu=name,utilization.gpu,utilization.memory,temperature.gpu",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, creationflags=CREATE_NO_WINDOW, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if result.returncode != 0:
+        return []
+    out = []
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 4:
+            continue
+        out.append({"name": parts[0], "usage": _to_int(parts[1]),
+                    "mem": _to_int(parts[2]), "temp": _to_int(parts[3])})
+    return out
+
+
 class _DISPLAY_DEVICEW(ctypes.Structure):
     _fields_ = [
         ("cb", ctypes.c_uint32),
