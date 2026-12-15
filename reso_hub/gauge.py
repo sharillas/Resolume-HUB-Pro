@@ -1,7 +1,40 @@
-"""Medidor em anel estilo Pixera Hub (QPainter)."""
+"""Medidor em anel e barras de nucleo estilo Pixera Hub (QPainter)."""
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
+
+
+class CoreBars(QWidget):
+    """Barras horizontais por nucleo (o 'Core Usage' do Pixera)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._vals = []
+        self.setMinimumSize(170, 120)
+
+    def set_values(self, vals):
+        self._vals = list(vals or [])
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        n = len(self._vals)
+        if n:
+            w = self.width()
+            h = self.height()
+            gap = 6
+            bar_h = min(14, max(4, (h - gap * (n - 1)) / n))
+            p.setPen(Qt.NoPen)
+            for i, v in enumerate(self._vals):
+                y = i * (bar_h + gap)
+                p.setBrush(QColor("#3A3A3A"))
+                p.drawRoundedRect(QRectF(0, y, w, bar_h), bar_h / 2, bar_h / 2)
+                fw = max(0.0, min(100.0, float(v))) / 100.0 * w
+                if fw > 0:
+                    p.setBrush(QColor("#F5C518"))
+                    p.drawRoundedRect(QRectF(0, y, fw, bar_h), bar_h / 2, bar_h / 2)
+        p.end()
 
 ACCENT = "#F5C518"
 TRACK = "#3A3A3A"

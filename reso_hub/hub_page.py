@@ -1,22 +1,20 @@
 """Pagina Resolume HUB Pro — layout estilo Pixera Hub."""
 import ctypes
+import glob
 import os
 import socket
+import subprocess
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QGridLayout,
-                               QLabel, QPushButton, QStackedWidget, QButtonGroup,
-                               QFrame, QLineEdit, QTableWidget, QTableWidgetItem,
-                               QHeaderView, QScrollArea)
+from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QLabel,
+                               QPushButton, QStackedWidget, QButtonGroup, QFrame,
+                               QLineEdit, QComboBox, QListWidget, QTableWidget,
+                               QTableWidgetItem, QHeaderView, QScrollArea)
 
 from . import gpu, network, resolume, sysinfo
-from .gauge import RingGauge, ACCENT
+from .gauge import RingGauge, CoreBars, ACCENT
 from .widgets import ReaderThread
 
-_ARENA_PATHS = [
-    r"C:\Program Files\Resolume Arena\Arena.exe",
-    r"C:\Program Files\Resolume Arena 7\Arena.exe",
-]
 BG = "#0E0E0E"
 CARD = "#1C1C1C"
 MUTED = "#9A9A9A"
@@ -29,11 +27,25 @@ def _is_admin():
         return False
 
 
-def _arena_path():
-    for p in _ARENA_PATHS:
-        if os.path.exists(p):
-            return p
-    return _ARENA_PATHS[0]
+def _find_arena_installs():
+    found = []
+    for base in (r"C:\Program Files", r"C:\Program Files (x86)"):
+        for d in sorted(glob.glob(os.path.join(base, "Resolume Arena*"))):
+            exe = os.path.join(d, "Arena.exe")
+            if os.path.exists(exe):
+                found.append((os.path.basename(d), exe))
+    return found
+
+
+def _primary_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
 
 
 def _card(title, subtitle=""):
@@ -53,17 +65,6 @@ def _card(title, subtitle=""):
     return frame, lay, t, s
 
 
-def _primary_ip():
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
-        return "127.0.0.1"
-
-
 def _style_table(t):
     t.verticalHeader().setVisible(False)
     t.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -75,15 +76,19 @@ def _style_table(t):
     t.setMinimumHeight(160)
 
 
-def _btn_css():
+def _btn_css(primary=False):
+    if primary:
+        return ("QPushButton{background:#F5C518;border:none;border-radius:6px;padding:10px 16px;"
+                "color:#161616;font-weight:bold;}QPushButton:hover{background:#FFD83A;}")
     return ("QPushButton{background:#242424;border:1px solid #3A3A3A;border-radius:6px;"
             "padding:8px 14px;color:#EDEDED;}QPushButton:hover{border-color:" + ACCENT + ";}")
 
 
 class HubPage(QWidget):
-    def __init__(self, blindagem_widget, parent=None):
+    def __init__(self, blindagem_widget, manage_scroll, manage_sections, parent=None):
         super().__init__(parent)
         self._threads = []
+        self._arena = _find_arena_installs()
         self.setStyleSheet(f"QWidget{{background:{BG};color:#E6E6E6;}}")
 
         root = QHBoxLayout(self)
@@ -105,7 +110,7 @@ class HubPage(QWidget):
         self.stack.addWidget(self._build_simple_card_page("displays"))
         self.stack.addWidget(self._build_simple_card_page("network"))
         self.stack.addWidget(self._build_simple_card_page("resolume"))
-        self.stack.addWidget(blindagem_widget)
+        self.stack.addWidget(self._build_manage(blindagem_widget, manage_scroll, manage_sections))
 
         self.tabs.buttons()[0].setChecked(True)
         self.stack.setCurrentIndex(0)
@@ -217,27 +222,42 @@ class HubPage(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setStyleSheet("QScrollArea{border:none;background:transparent;}")
         host = QWidget()
-        grid = QGridLayout(host)
-        grid.setContentsMargins(20, 20, 20, 20)
-        grid.setSpacing(16)
+        outer = QVBoxLayout(host)
+        outer.setContentsMargins(20, 20, 20, 20)
+        outer.setSpacing(16)
 
+        # Linha 1: CPU (largo) + tile Start Resolume
+        row1 = QHBoxLayout()
+        row1.setSpacing(16)
         cpu_card, cl, _, self.lbl_cpu_name = _card("CPU", "")
         gl = QHBoxLayout()
         self.g_cpu_usage = RingGauge("Usage")
         self.g_cpu_temp = RingGauge("Temperature")
+        self.cpu_cores = CoreBars()
+        cores_box = QVBoxLayout()
+        cores_box.addWidget(self.cpu_cores, 1)
+        cores_lbl = QLabel("Core Usage")
+        cores_lbl.setStyleSheet(f"color:{MUTED};font-size:11px;background:transparent;")
+        cores_lbl.setAlignment(Qt.AlignHCenter)
+        cores_box.addWidget(cores_lbl)
         gl.addWidget(self.g_cpu_usage)
         gl.addWidget(self.g_cpu_temp)
-        gl.addStretch(1)
+        gl.addLayout(cores_box, 1)
         cl.addLayout(gl)
-        grid.addWidget(cpu_card, 0, 0, 1, 2)
+        row1.addWidget(cpu_card, 2)
+        row1.addWidget(self._build_resolume_tile(), 1)
+        outer.addLayout(row1)
 
+        # Linha 2: RAM (estreito) + GPU (largo)
+        row2 = QHBoxLayout()
+        row2.setSpacing(16)
         ram_card, rl, _, self.lbl_ram_sub = _card("RAM", "")
         rgl = QHBoxLayout()
         self.g_ram = RingGauge("Usage")
         rgl.addWidget(self.g_ram)
         rgl.addStretch(1)
         rl.addLayout(rgl)
-        grid.addWidget(ram_card, 1, 0)
+        row2.addWidget(ram_card, 1)
 
         gpu_card, pl, _, self.lbl_gpu_name = _card("GPU", "")
         pgl = QHBoxLayout()
@@ -248,19 +268,71 @@ class HubPage(QWidget):
             pgl.addWidget(g)
         pgl.addStretch(1)
         pl.addLayout(pgl)
-        grid.addWidget(gpu_card, 1, 1)
+        row2.addWidget(gpu_card, 2)
+        outer.addLayout(row2)
 
+        # Linha 3: Network
         net_card, nl, _, _ = _card("Network")
         self.net_table = QTableWidget(0, 5)
         self.net_table.setHorizontalHeaderLabels(["Name", "State", "Speed", "Address", "Subnetmask"])
         _style_table(self.net_table)
         nl.addWidget(self.net_table)
-        grid.addWidget(net_card, 2, 0, 1, 2)
+        outer.addWidget(net_card)
+        outer.addStretch(1)
 
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
         scroll.setWidget(host)
         return scroll
+
+    def _build_resolume_tile(self):
+        card, lay, title, _ = _card("RESOLUME", "")
+        self.arena_combo = QComboBox()
+        self.arena_combo.setStyleSheet(
+            "QComboBox{background:#1E1E1E;border:1px solid #333;border-radius:6px;"
+            "padding:6px 10px;color:#FFFFFF;}")
+        if self._arena:
+            for nm, _exe in self._arena:
+                self.arena_combo.addItem(nm)
+        else:
+            self.arena_combo.addItem("Resolume não encontrado")
+            self.arena_combo.setEnabled(False)
+        lay.addWidget(self.arena_combo)
+
+        tile = QFrame()
+        tile.setStyleSheet("QFrame{background:#161616;border:1px solid #2E2E2E;border-radius:8px;}")
+        tl = QHBoxLayout(tile)
+        tl.setContentsMargins(14, 14, 14, 14)
+        mark = QLabel("\u25B6")
+        mark.setStyleSheet(f"color:{ACCENT};font-size:26px;background:transparent;")
+        tl.addWidget(mark)
+        txt = QVBoxLayout()
+        t1 = QLabel(self._arena[0][0] if self._arena else "—")
+        t1.setStyleSheet("color:#FFFFFF;font-weight:bold;font-size:13px;background:transparent;")
+        t2 = QLabel("Start Resolume")
+        t2.setStyleSheet(f"color:{MUTED};font-size:11px;background:transparent;")
+        txt.addWidget(t1)
+        txt.addWidget(t2)
+        tl.addLayout(txt)
+        tl.addStretch(1)
+        self._arena_name_lbl = t1
+        lay.addWidget(tile)
+
+        btn = QPushButton("Start Resolume")
+        btn.setStyleSheet(_btn_css(primary=True))
+        btn.setEnabled(bool(self._arena))
+        btn.clicked.connect(self.on_start_resolume)
+        lay.addWidget(btn)
+        lay.addStretch(1)
+        return card
+
+    def on_start_resolume(self):
+        if not self._arena:
+            return
+        idx = max(0, self.arena_combo.currentIndex())
+        exe = self._arena[idx][1]
+        try:
+            subprocess.Popen([exe], cwd=os.path.dirname(exe))
+        except OSError:
+            pass
 
     def _build_simple_card_page(self, kind):
         scroll = QScrollArea()
@@ -305,6 +377,31 @@ class HubPage(QWidget):
         scroll.setWidget(host)
         return scroll
 
+    def _build_manage(self, blindagem_widget, scroll, sections):
+        page = QWidget()
+        lay = QHBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        menu = QListWidget()
+        menu.setFixedWidth(230)
+        menu.setStyleSheet(
+            "QListWidget{background:#141414;border:none;color:#C7C7C7;font-size:13px;outline:0;}"
+            "QListWidget::item{padding:12px 18px;}"
+            "QListWidget::item:selected{background:#1E1E1E;color:" + ACCENT + ";"
+            "border-left:3px solid " + ACCENT + ";}")
+        for name, _grp in sections:
+            menu.addItem(name)
+
+        def jump(row):
+            if 0 <= row < len(sections):
+                scroll.ensureWidgetVisible(sections[row][1], 0, 40)
+
+        menu.currentRowChanged.connect(jump)
+        lay.addWidget(menu)
+        lay.addWidget(blindagem_widget, 1)
+        menu.setCurrentRow(0)
+        return page
+
     def _run(self, fn, on_result):
         t = ReaderThread(fn)
         t.result_signal.connect(on_result)
@@ -320,6 +417,7 @@ class HubPage(QWidget):
         cpu, ram, gpus_full, displays = data
         self.lbl_cpu_name.setText(cpu.name)
         self.g_cpu_usage.set_value(cpu.usage_pct)
+        self.cpu_cores.set_values(cpu.cores)
         if cpu.temp_c is None:
             self.g_cpu_temp.set_unknown("—")
         else:

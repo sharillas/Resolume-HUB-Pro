@@ -275,7 +275,7 @@ class MasterStudioOptimizer(QMainWindow):
         self.init_optimizer_page()
         from reso_hub.hub_page import HubPage
         from reso_hub import gpu as _gpu
-        self.hub_page = HubPage(self.optimizer_page)
+        self.hub_page = HubPage(self.optimizer_page, self.optimizer_scroll, self.manage_sections)
         self.stacked_widget.addWidget(self.hub_page)
         self.gpu_mode = "nvidia" if _gpu.find_nvidia_smi() else "amd"
         self.resize(1180, 820)
@@ -543,6 +543,17 @@ class MasterStudioOptimizer(QMainWindow):
         scroll.setWidget(scroll_content)
         main_layout.addWidget(scroll)
 
+        self.optimizer_scroll = scroll
+        self.manage_sections = [
+            ("Sistema & Kernel", sys_group),
+            ("Limpeza de Cache", cache_group),
+            ("Rede & Protocolos", net_group),
+            ("Debloat & Defender", debloat_group),
+            ("GPU & Render", self.gpu_group),
+            ("Drivers", drivers_group),
+            ("Segurança & Silêncio", sec_group),
+            ("Latência DPC/ISR", lat_group),
+        ]
         self.optimizer_page = page
 
     def go_to_optimizer(self):
