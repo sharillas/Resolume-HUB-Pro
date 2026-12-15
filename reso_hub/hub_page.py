@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QLabel,
                                QLineEdit, QComboBox, QListWidget, QTableWidget,
                                QTableWidgetItem, QHeaderView, QScrollArea)
 
-from . import gpu, network, resolume, sysinfo
+from . import actions, gpu, network, resolume, sysinfo
 from .gauge import RingGauge, CoreBars, ACCENT
 from .widgets import ReaderThread
 
@@ -268,6 +268,23 @@ class HubPage(QWidget):
             pgl.addWidget(g)
         pgl.addStretch(1)
         pl.addLayout(pgl)
+        self.gpu_list_lbl = QLabel("")
+        self.gpu_list_lbl.setTextFormat(Qt.RichText)
+        self.gpu_list_lbl.setStyleSheet("color:#CFCFCF;font-size:11px;background:transparent;")
+        pl.addWidget(self.gpu_list_lbl)
+        self.gpu_rec_lbl = QLabel("")
+        self.gpu_rec_lbl.setWordWrap(True)
+        self.gpu_rec_lbl.setStyleSheet(f"color:{ACCENT};font-size:11px;background:transparent;")
+        pl.addWidget(self.gpu_rec_lbl)
+        gbtn = QPushButton("Dedicar GPU de maior capacidade ao Resolume")
+        gbtn.setStyleSheet(_btn_css())
+        gbtn.clicked.connect(self.on_dedicate_gpu)
+        pl.addWidget(gbtn)
+        self.gpu_rule_lbl = QLabel("Regra de ouro: monitor de controlo na GPU integrada, saídas na dedicada "
+                                   "(parte de cablagem). O botão força o Resolume a renderizar na dedicada.")
+        self.gpu_rule_lbl.setWordWrap(True)
+        self.gpu_rule_lbl.setStyleSheet("color:#7A7A7A;font-size:10px;background:transparent;")
+        pl.addWidget(self.gpu_rule_lbl)
         row2.addWidget(gpu_card, 2)
         outer.addLayout(row2)
 
@@ -410,11 +427,12 @@ class HubPage(QWidget):
         t.start()
 
     def refresh_perf(self):
-        self._run(lambda: (sysinfo.read_cpu(), sysinfo.read_ram(),
-                           gpu.read_gpus_full(), gpu.read_displays()), self._show_perf)
+        self._run(lambda: (sysinfo.read_cpu(), sysinfo.read_ram(), gpu.read_gpus_full(),
+                           gpu.read_displays(), gpu.read_all_gpus()), self._show_perf)
 
     def _show_perf(self, data):
-        cpu, ram, gpus_full, displays = data
+        cpu, ram, gpus_full, displays, all_gpus = data
+        self._populate_gpu_info(all_gpus, displays)
         self.lbl_cpu_name.setText(cpu.name)
         self.g_cpu_usage.set_value(cpu.usage_pct)
         self.cpu_cores.set_values(cpu.cores)
@@ -435,6 +453,40 @@ class HubPage(QWidget):
             self.g_gpu_usage.set_unknown("N/A")
             self.g_gpu_mem.set_unknown("—")
             self.g_gpu_temp.set_unknown("—")
+
+    def _populate_gpu_info(self, all_gpus, displays):
+        best = gpu.pick_best_gpu(all_gpus)
+        self._best_gpu = best
+        inuse = ""
+        for d in displays:
+            if d.primary:
+                inuse = d.gpu
+                break
+        lines = []
+        for g in all_gpus:
+            tags = []
+            if best and g["name"] == best["name"]:
+                tags.append("<b style='color:#F5C518'>RECOMENDADA</b>")
+            if inuse and (g["name"].lower() in inuse.lower() or inuse.lower() in g["name"].lower()):
+                tags.append("<b style='color:#3FB950'>EM USO</b>")
+            if g.get("integrated"):
+                tags.append("integrada")
+            suffix = ("&nbsp; " + " · ".join(tags)) if tags else ""
+            lines.append(f"{g['name']}{suffix}")
+        self.gpu_list_lbl.setText("<br>".join(lines) if lines else "—")
+        if best:
+            self.gpu_rec_lbl.setText("Driver recomendado: " + gpu.recommend_driver(best["name"]))
+
+    def on_dedicate_gpu(self):
+        guard = actions.require_admin(_is_admin())
+        if guard is not None:
+            self.gpu_rule_lbl.setText(guard.message + " — abre o Hub como administrador.")
+            return
+        if not self._arena:
+            self.gpu_rule_lbl.setText("Resolume não encontrado nesta máquina para aplicar a regra.")
+            return
+        res = actions.set_arena_gpu_preference(self._arena[0][1])
+        self.gpu_rule_lbl.setText(res.message + "  (GUI na integrada = ligar o monitor de controlo a essa saída.)")
 
     def refresh_net(self):
         self._run(network.read_nics, self._show_net)

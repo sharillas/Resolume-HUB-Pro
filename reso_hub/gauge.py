@@ -21,19 +21,24 @@ class CoreBars(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         n = len(self._vals)
         if n:
-            w = self.width()
-            h = self.height()
-            gap = 6
-            bar_h = min(14, max(4, (h - gap * (n - 1)) / n))
+            cols = 2 if n > 4 else 1
+            per = (n + cols - 1) // cols
+            col_gap = 14
+            row_gap = 6
+            col_w = (self.width() - col_gap * (cols - 1)) / cols
+            bar_h = min(14, max(4, (self.height() - row_gap * (per - 1)) / per))
             p.setPen(Qt.NoPen)
             for i, v in enumerate(self._vals):
-                y = i * (bar_h + gap)
+                c = i // per
+                r = i % per
+                x = c * (col_w + col_gap)
+                y = r * (bar_h + row_gap)
                 p.setBrush(QColor("#3A3A3A"))
-                p.drawRoundedRect(QRectF(0, y, w, bar_h), bar_h / 2, bar_h / 2)
-                fw = max(0.0, min(100.0, float(v))) / 100.0 * w
+                p.drawRoundedRect(QRectF(x, y, col_w, bar_h), bar_h / 2, bar_h / 2)
+                fw = max(0.0, min(100.0, float(v))) / 100.0 * col_w
                 if fw > 0:
                     p.setBrush(QColor("#F5C518"))
-                    p.drawRoundedRect(QRectF(0, y, fw, bar_h), bar_h / 2, bar_h / 2)
+                    p.drawRoundedRect(QRectF(x, y, fw, bar_h), bar_h / 2, bar_h / 2)
         p.end()
 
 ACCENT = "#F5C518"

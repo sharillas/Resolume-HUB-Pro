@@ -1112,11 +1112,31 @@ class MasterStudioOptimizer(QMainWindow):
         self.log("🔁 Reinicie o PC para aplicar as mudanças (Defender, Smart App Control, VBS e Sons).", 100)
         QMessageBox.information(self, "Sucesso", "Ambiente Workstation blindado com sucesso!\n🔁 Reinicie o PC para aplicar as mudanças de segurança.\nA janela continuará aberta para validação dos logs.")
 
+def _elevate_if_needed():
+    """Relança o Hub elevado (UAC). Devolve True se relançou e este processo deve sair."""
+    if is_admin():
+        return False
+    try:
+        if getattr(sys, 'frozen', False):
+            target = sys.executable
+            params = " ".join('"%s"' % a for a in sys.argv[1:])
+        else:
+            target = sys.executable
+            script = '"%s"' % os.path.abspath(sys.argv[0])
+            params = (script + " " + " ".join('"%s"' % a for a in sys.argv[1:])).strip()
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", target, params, None, 1)
+        return rc > 32  # >32 = relançou com sucesso
+    except Exception:
+        return False
+
+
 if __name__ == "__main__":
+    if _elevate_if_needed():
+        sys.exit(0)
     app = QApplication(sys.argv)
     window = MasterStudioOptimizer()
     window.show()
     if not is_admin():
         QMessageBox.warning(window, "Sem privilégios de Administrador",
-            "O tool não está elevado!\n\nFeche e abra com o botão direito → 'Executar como administrador'.\nCaso contrário, os ajustes de sistema serão bloqueados pelo Windows.")
+            "A elevação foi recusada. Alguns ajustes de sistema serão bloqueados pelo Windows.\nFeche e abra com o botão direito → 'Executar como administrador'.")
     sys.exit(app.exec())

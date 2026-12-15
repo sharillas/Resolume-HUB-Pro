@@ -4,7 +4,7 @@ import os
 import subprocess
 from dataclasses import dataclass
 
-from .ps import CREATE_NO_WINDOW
+from .ps import CREATE_NO_WINDOW, run_ps_json
 
 _NA = {"[n/a]", "[not supported]", "n/a", ""}
 
@@ -82,6 +82,83 @@ def read_gpus():
     if result.returncode != 0:
         return []
     return parse_nvidia_smi_csv(result.stdout)
+
+
+_INTEGRATED_HINTS = ("intel", "uhd graphics", "hd graphics", "iris", "microsoft basic",
+                     "vega graphics", "radeon(tm) graphics", "amd radeon(tm) graphics",
+                     "radeon graphics")
+_DISCRETE_HINTS = ("rtx", "gtx", "quadro", "geforce", "radeon pro", "firepro",
+                   "w6800", "w6600", "w7", "arc a", "radeon rx", " rx ")
+
+
+def is_integrated(name):
+    """Heuristica: True para GPU integrada (iGPU no CPU/motherboard)."""
+    n = (name or "").lower()
+    if any(h in n for h in _DISCRETE_HINTS):
+        return False
+    return any(h in n for h in _INTEGRATED_HINTS)
+
+
+def pick_best_gpu(gpus):
+    """Escolhe a GPU de maior capacidade (prefere dedicada, depois VRAM)."""
+    if not gpus:
+        return None
+    discrete = [g for g in gpus if not g.get("integrated")]
+    pool = discrete or gpus
+    return max(pool, key=lambda g: g.get("vram_mb") or 0)
+
+
+def recommend_driver(name):
+    """Driver recomendado pela comunidade para a placa detetada."""
+    n = (name or "").lower()
+    if any(h in n for h in ("nvidia", "geforce", "rtx", "gtx", "quadro")):
+        if "rtx a" in n or "quadro" in n or "a4000" in n or "a5000" in n or "a6000" in n:
+            return "NVIDIA RTX Enterprise/Production Branch (ODE) — ramo mais estavel p/ workstation"
+        return "NVIDIA Studio Driver — recomendado pela Team Resolume pela estabilidade"
+    if any(h in n for h in ("radeon pro", "firepro", "w6800", "w6600", "w7")):
+        return "AMD Software: PRO Edition (Radeon PRO for Enterprise) — maxima estabilidade"
+    if "radeon" in n or " rx " in n:
+        return "AMD Adrenalin (WHQL Recommended)"
+    if "intel" in n:
+        return "Driver Intel Graphics mais recente (para a GUI/integrada)"
+    return "Driver mais recente do fabricante"
+
+
+def read_all_gpus():
+    """Enumera todas as GPUs (dedicadas + integradas) com VRAM e driver (WMI)."""
+    try:
+        rows = run_ps_json("Get-CimInstance Win32_VideoController | "
+                           "Select-Object Name, DriverVersion, AdapterRAM, AdapterCompatibility")
+    except Exception:
+        rows = []
+    # VRAM real das NVIDIA (AdapterRAM do WMI satura em ~4 GB)
+    nv_vram = {}
+    smi = find_nvidia_smi()
+    if smi:
+        try:
+            r = subprocess.run([smi, "--query-gpu=name,memory.total",
+                                "--format=csv,noheader,nounits"],
+                               capture_output=True, text=True,
+                               creationflags=CREATE_NO_WINDOW, timeout=15)
+            if r.returncode == 0:
+                for line in r.stdout.splitlines():
+                    parts = [p.strip() for p in line.split(",")]
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        nv_vram[parts[0].lower()] = int(parts[1])
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    out = []
+    for r in rows:
+        name = r.get("Name") or ""
+        ram = r.get("AdapterRAM")
+        vram = int(ram) // (1024 * 1024) if isinstance(ram, (int, float)) and ram and ram > 0 else None
+        for k, v in nv_vram.items():
+            if k in name.lower() or name.lower() in k:
+                vram = v
+                break
+        out.append({"name": name, "driver": r.get("DriverVersion") or "", "vram_mb": vram,
+                    "integrated": is_integrated(name), "vendor": r.get("AdapterCompatibility") or ""})
+    return out
 
 
 def read_gpus_full():
