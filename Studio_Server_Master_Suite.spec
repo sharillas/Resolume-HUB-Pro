@@ -1,12 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_submodules
 
+hidden = (collect_submodules('comtypes')
+          + collect_submodules('pycaw')
+          + collect_submodules('reso_hub'))
 
 a = Analysis(
     ['Studio_Master_Suite.py'],
     pathex=[],
     binaries=[],
     datas=[],
-    hiddenimports=[],
+    hiddenimports=hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -22,7 +26,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='Studio_Server_Master_Suite_v1.3',
+    name='Studio_Server_Master_Suite_v1.5',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
