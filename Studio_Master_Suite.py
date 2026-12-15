@@ -23,7 +23,12 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QGroupBox, QTextEdit, QMessageBox, QScrollArea, 
                              QStackedWidget, QComboBox, QProgressBar)
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QIcon
+
+
+def _resource(rel):
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, rel)
 
 def reg_write(root_hive, subkey, value_name, value, reg_type):
     key = winreg.CreateKeyEx(root_hive, subkey, 0, winreg.KEY_SET_VALUE)
@@ -109,6 +114,10 @@ class MasterStudioOptimizer(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Resolume HUB Pro")
+        try:
+            self.setWindowIcon(QIcon(_resource(os.path.join("assets", "reso_hub.png"))))
+        except Exception:
+            pass
         self.resize(850, 700)
         
         self.setStyleSheet("""
@@ -180,19 +189,16 @@ class MasterStudioOptimizer(QMainWindow):
                 background-color: transparent;
             }
             QCheckBox::indicator {
-                width: 20px;
-                height: 20px;
-                border-radius: 4px;
-                border: 2px solid #525965;
-                background-color: #15171A;
-            }
-            QCheckBox::indicator:hover {
-                border-color: #4C9BE8;
+                width: 42px;
+                height: 22px;
+                border-radius: 11px;
+                border: none;
+                background-color: #3A3A3A;
+                image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='42' height='22'><circle cx='11' cy='11' r='8' fill='%23D7D7D7'/></svg>");
             }
             QCheckBox::indicator:checked {
-                background-color: #2563EB;
-                border: 2px solid #2563EB;
-                image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M13.485 1.432a1.5 1.5 0 0 1 2.121 2.121l-7.5 7.5a1.5 1.5 0 0 1-2.121 0l-3.5-3.5a1.5 1.5 0 0 1 2.121-2.121l2.439 2.44 6.439-6.44z' fill='%23FFFFFF'/></svg>");
+                background-color: #00C2CB;
+                image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='42' height='22'><circle cx='31' cy='11' r='8' fill='%23FFFFFF'/></svg>");
             }
             QPushButton {
                 background-color: #2F343D;

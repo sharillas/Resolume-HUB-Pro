@@ -3,13 +3,14 @@ from PyInstaller.utils.hooks import collect_submodules
 
 hidden = (collect_submodules('comtypes')
           + collect_submodules('pycaw')
+          + collect_submodules('psutil')
           + collect_submodules('reso_hub'))
 
 a = Analysis(
     ['Studio_Master_Suite.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[('assets/reso_hub.png', 'assets'), ('assets/reso_hub.ico', 'assets')],
     hiddenimports=hidden,
     hookspath=[],
     hooksconfig={},
@@ -41,4 +42,5 @@ exe = EXE(
     entitlements_file=None,
     uac_admin=True,
     version='version_info.txt',
+    icon='assets/reso_hub.ico',
 )

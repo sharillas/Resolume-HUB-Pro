@@ -78,8 +78,8 @@ def _style_table(t):
 
 def _btn_css(primary=False):
     if primary:
-        return ("QPushButton{background:#F5C518;border:none;border-radius:6px;padding:10px 16px;"
-                "color:#161616;font-weight:bold;}QPushButton:hover{background:#FFD83A;}")
+        return ("QPushButton{background:#00C2CB;border:none;border-radius:6px;padding:10px 16px;"
+                "color:#06343A;font-weight:bold;}QPushButton:hover{background:#22D3DB;}")
     return ("QPushButton{background:#242424;border:1px solid #3A3A3A;border-radius:6px;"
             "padding:8px 14px;color:#EDEDED;}QPushButton:hover{border-color:" + ACCENT + ";}")
 
@@ -466,7 +466,7 @@ class HubPage(QWidget):
         for g in all_gpus:
             tags = []
             if best and g["name"] == best["name"]:
-                tags.append("<b style='color:#F5C518'>RECOMENDADA</b>")
+                tags.append("<b style='color:#00C2CB'>RECOMENDADA</b>")
             if inuse and (g["name"].lower() in inuse.lower() or inuse.lower() in g["name"].lower()):
                 tags.append("<b style='color:#3FB950'>EM USO</b>")
             if g.get("integrated"):

@@ -37,11 +37,11 @@ class CoreBars(QWidget):
                 p.drawRoundedRect(QRectF(x, y, col_w, bar_h), bar_h / 2, bar_h / 2)
                 fw = max(0.0, min(100.0, float(v))) / 100.0 * col_w
                 if fw > 0:
-                    p.setBrush(QColor("#F5C518"))
+                    p.setBrush(QColor("#00C2CB"))
                     p.drawRoundedRect(QRectF(x, y, fw, bar_h), bar_h / 2, bar_h / 2)
         p.end()
 
-ACCENT = "#F5C518"
+ACCENT = "#00C2CB"
 TRACK = "#3A3A3A"
 
 
