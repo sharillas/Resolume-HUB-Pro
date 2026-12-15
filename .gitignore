@@ -1,0 +1,11 @@
+build/
+dist/
+dist_old/
+__pycache__/
+*.exe
+*.rar
+*.pkg
+*.pyc
+crash_log.txt
+.superpowers/
+.pytest_cache/
