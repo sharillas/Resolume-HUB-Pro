@@ -274,9 +274,12 @@ class MasterStudioOptimizer(QMainWindow):
         self.init_home_page()
         self.init_optimizer_page()
         from reso_hub.hub_page import HubPage
+        from reso_hub import gpu as _gpu
         self.hub_page = HubPage(self.optimizer_page)
         self.stacked_widget.addWidget(self.hub_page)
-        self.stacked_widget.setCurrentIndex(0)
+        self.gpu_mode = "nvidia" if _gpu.find_nvidia_smi() else "amd"
+        self.resize(1180, 820)
+        self.stacked_widget.setCurrentIndex(1)
 
     def init_home_page(self):
         page = QWidget()
@@ -560,13 +563,13 @@ class MasterStudioOptimizer(QMainWindow):
             self.lbl_suite_sub.setText("Win 11 Pro for Workstations | NVIDIA GTX 1060 Mobile Portátil")
             self.chk_gpu_power.setText("Forçar Máximo Desempenho Energético na GTX 1060 Mobile")
         
-        self.resize(900, 950)
-        self.hub_page.nav.setCurrentRow(0)
+        self.resize(1180, 820)
+        self.hub_page.tabs.buttons()[0].setChecked(True)
+        self.hub_page.stack.setCurrentIndex(0)
         self.stacked_widget.setCurrentIndex(1)
 
     def go_back_home(self):
-        self.resize(850, 700)
-        self.stacked_widget.setCurrentIndex(0)
+        self.stacked_widget.setCurrentIndex(1)
 
     def log(self, message, progress_val):
         self.log_box.append(message)
