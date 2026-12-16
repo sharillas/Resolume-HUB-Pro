@@ -7,15 +7,15 @@ import subprocess
 import sys
 import webbrowser
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QThread, Signal
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QLabel,
                                QPushButton, QStackedWidget, QButtonGroup, QFrame,
                                QLineEdit, QComboBox, QListWidget, QTableWidget,
                                QTableWidgetItem, QHeaderView, QScrollArea, QCheckBox,
-                               QFileDialog)
+                               QFileDialog, QMessageBox, QProgressDialog, QApplication)
 
 from . import (actions, gpu, network, platform_info, resolume, sysinfo,
-               readiness, reso_prefs, content_check, agent)
+               readiness, reso_prefs, content_check, agent, updater, version)
 from PySide6.QtGui import QColor
 from .gauge import RingGauge, CoreBars, ACCENT
 from .widgets import ReaderThread, ToggleSwitch
@@ -92,6 +92,23 @@ def _btn_css(primary=False):
             "padding:8px 14px;color:#EDEDED;}QPushButton:hover{border-color:" + ACCENT + ";}")
 
 
+class DownloadThread(QThread):
+    done = Signal(str)
+    fail = Signal(str)
+
+    def __init__(self, url, dest):
+        super().__init__()
+        self._url = url
+        self._dest = dest
+
+    def run(self):
+        try:
+            updater.download(self._url, self._dest)
+            self.done.emit(self._dest)
+        except Exception as e:  # noqa: BLE001
+            self.fail.emit(str(e))
+
+
 class HubPage(QWidget):
     def __init__(self, manage_widget, parent=None):
         super().__init__(parent)
@@ -99,7 +116,11 @@ class HubPage(QWidget):
         self._arena = _find_arena_installs()
         self.setStyleSheet(f"QWidget{{background:{BG};color:#E6E6E6;}}")
 
-        root = QHBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        content = QWidget()
+        root = QHBoxLayout(content)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         root.addWidget(self._build_sidebar())
@@ -113,6 +134,8 @@ class HubPage(QWidget):
         rightw = QWidget()
         rightw.setLayout(right)
         root.addWidget(rightw, 1)
+        outer.addWidget(content, 1)
+        outer.addWidget(self._build_footer())
 
         self._content_problem = None
         self._all_gpus = []
@@ -144,6 +167,78 @@ class HubPage(QWidget):
         self.refresh_drives()
         self.refresh_platform()
         self.refresh_readiness()
+        QTimer.singleShot(1500, lambda: self._start_update_check(silent=True))
+
+    def _build_footer(self):
+        bar = QFrame()
+        bar.setFixedHeight(30)
+        bar.setStyleSheet("QFrame{background:#0A0A0A;border-top:1px solid #1C1C1C;}")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(16, 0, 16, 0)
+        cr = QLabel(f"Copyright - All Right Reserved @ N.G.T - 2026   v{version.__version__}")
+        cr.setStyleSheet("color:#6A6A6A;font-size:11px;background:transparent;")
+        lay.addWidget(cr)
+        lay.addStretch(1)
+        self.update_lbl = QLabel("")
+        self.update_lbl.setStyleSheet("color:#E0A93B;font-size:11px;background:transparent;")
+        lay.addWidget(self.update_lbl)
+        btn = QPushButton("Verificar atualizações")
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setStyleSheet("QPushButton{background:transparent;border:none;color:#00C2CB;font-size:11px;}"
+                          "QPushButton:hover{color:#22D3DB;}")
+        btn.clicked.connect(lambda: self._start_update_check(silent=False))
+        lay.addWidget(btn)
+        return bar
+
+    def _start_update_check(self, silent=True):
+        self._update_silent = silent
+        if not silent:
+            self.update_lbl.setText("A verificar…")
+        self._run(updater.check, self._on_update_info)
+
+    def _on_update_info(self, info):
+        if not info:
+            if not getattr(self, "_update_silent", True):
+                self.update_lbl.setText("Estás na versão mais recente.")
+            return
+        self.update_lbl.setText(f"Nova versão {info['tag']} disponível")
+        r = QMessageBox.question(
+            self, "Atualização disponível",
+            f"Está disponível a {info['tag']} (tens a v{version.__version__}).\n\nDescarregar e atualizar agora?")
+        if r == QMessageBox.Yes:
+            self._do_update(info)
+
+    def _do_update(self, info):
+        if not getattr(sys, "frozen", False):
+            QMessageBox.information(self, "Atualizar",
+                                    "A correr a partir do código; atualização automática só no .exe.\n"
+                                    f"Descarrega a {info['tag']} em:\nhttps://github.com/{version.REPO}/releases")
+            return
+        base = os.path.dirname(sys.executable)
+        dest = os.path.join(base, info["exe_name"])
+        self._upd_dlg = QProgressDialog("A descarregar a atualização…", None, 0, 0, self)
+        self._upd_dlg.setWindowTitle("Atualizar")
+        self._upd_dlg.setWindowModality(Qt.WindowModal)
+        self._upd_dlg.setCancelButton(None)
+        self._upd_dlg.show()
+        self._dl_thread = DownloadThread(info["exe_url"], dest)
+        self._dl_thread.done.connect(self._update_downloaded)
+        self._dl_thread.fail.connect(self._update_failed)
+        self._dl_thread.start()
+
+    def _update_downloaded(self, path):
+        self._upd_dlg.close()
+        try:
+            subprocess.Popen([path], cwd=os.path.dirname(path), close_fds=True)
+        except OSError as e:
+            QMessageBox.warning(self, "Atualizar", f"Descarregado mas falhou a abrir:\n{e}\n{path}")
+            return
+        QApplication.quit()
+
+    def _update_failed(self, msg):
+        self._upd_dlg.close()
+        self.update_lbl.setText("Falha na atualização")
+        QMessageBox.warning(self, "Atualizar", f"Falha a descarregar:\n{msg}")
 
     def _build_sidebar(self):
         bar = QFrame()
@@ -200,7 +295,7 @@ class HubPage(QWidget):
         lay.addWidget(self.show_badge)
 
         lay.addStretch(1)
-        ver = QLabel("Resolume HUB Pro  v1.0.3")
+        ver = QLabel(f"Resolume HUB Pro  v{version.__version__}")
         ver.setStyleSheet("color:#5A5A5A;font-size:11px;background:transparent;")
         lay.addWidget(ver)
         return bar
