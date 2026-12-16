@@ -27,7 +27,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='Studio_Server_Master_Suite_v1.5',
+    name='Resolume_HUB_Pro_v1.0.2',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

@@ -1,8 +1,8 @@
 # UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 5, 0, 0),
-    prodvers=(1, 5, 0, 0),
+    filevers=(1, 0, 2, 0),
+    prodvers=(1, 0, 2, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -15,14 +15,14 @@ VSVersionInfo(
       [
       StringTable(
         '040904B0',
-        [StringStruct('CompanyName', 'Studio Control Suite'),
-        StringStruct('FileDescription', 'Resolume & Pixera Studio Master Control Suite'),
-        StringStruct('FileVersion', '1.5.0.0'),
-        StringStruct('InternalName', 'Studio_Server_Master_Suite'),
-        StringStruct('LegalCopyright', ''),
-        StringStruct('OriginalFilename', 'Studio_Server_Master_Suite_v1.5.exe'),
-        StringStruct('ProductName', 'Resolume & Pixera Studio Master Control Suite'),
-        StringStruct('ProductVersion', '1.5.0.0')])
+        [StringStruct('CompanyName', 'sharillas'),
+        StringStruct('FileDescription', 'Resolume HUB Pro'),
+        StringStruct('FileVersion', '1.0.2.0'),
+        StringStruct('InternalName', 'Resolume_HUB_Pro'),
+        StringStruct('LegalCopyright', 'MIT License - sharillas'),
+        StringStruct('OriginalFilename', 'Resolume_HUB_Pro_v1.0.2.exe'),
+        StringStruct('ProductName', 'Resolume HUB Pro'),
+        StringStruct('ProductVersion', '1.0.2.0')])
       ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
