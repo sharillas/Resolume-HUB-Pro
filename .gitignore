@@ -9,3 +9,11 @@ __pycache__/
 crash_log.txt
 .superpowers/
 .pytest_cache/
+
+# scratch / render / probe helpers
+_*.py
+_*.png
+_*.ps1
+_*.log
+Claude outputs/
+subtest.spec

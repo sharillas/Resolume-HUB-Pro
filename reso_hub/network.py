@@ -77,6 +77,56 @@ def parse_nics(adapters, addrs):
     return out
 
 
+def _nic_active(nic):
+    return (str(getattr(nic, "status", "")).lower() == "up"
+            and bool(nic.ipv4) and not nic.ipv4.startswith("169.254."))
+
+
+def active_nic_count(nics):
+    """Quantas NICs estao ativas com IPv4 real (nao-APIPA)."""
+    return sum(1 for n in nics if _nic_active(n))
+
+
+def guess_artnet_nic(nics):
+    """Heuristica: a NIC do ArtNet usa gama 2.x ou 10.x. None se nao houver."""
+    for n in nics:
+        if _nic_active(n) and (n.ipv4.startswith("2.") or n.ipv4.startswith("10.")):
+            return n.name
+    return None
+
+
+_CAPTURE_HINTS = {
+    "decklink": "Blackmagic", "blackmagic": "Blackmagic",
+    "aja": "AJA", "kona": "AJA", "corvid": "AJA", "io 4k": "AJA", "io4k": "AJA",
+}
+
+
+def parse_capture_devices(rows):
+    """Deteta placas de captura/saida SDI (Decklink/AJA) numa lista de PnP."""
+    out = []
+    for r in rows:
+        name = r.get("Name") or r.get("name") or ""
+        low = name.lower()
+        for hint, vendor in _CAPTURE_HINTS.items():
+            if hint in low:
+                out.append({"name": name, "vendor": vendor})
+                break
+    return out
+
+
+def read_capture_devices():
+    """Enumera placas Decklink/AJA via PnP (WMI)."""
+    try:
+        rows = run_ps_json("Get-CimInstance Win32_PnPEntity | "
+                           "Where-Object { $_.Name -match 'DeckLink|Blackmagic|AJA|Kona|Corvid' } | "
+                           "Select-Object Name")
+    except Exception:
+        rows = []
+    if isinstance(rows, dict):
+        rows = [rows]
+    return parse_capture_devices(rows or [])
+
+
 def build_set_static_ip_cmd(nic, ip, prefix, gateway):
     q = ps_quote(nic)
     cmd = ("$ErrorActionPreference='Stop'; "

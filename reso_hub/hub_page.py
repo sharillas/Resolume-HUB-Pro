@@ -11,11 +11,14 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QLabel,
                                QPushButton, QStackedWidget, QButtonGroup, QFrame,
                                QLineEdit, QComboBox, QListWidget, QTableWidget,
-                               QTableWidgetItem, QHeaderView, QScrollArea, QCheckBox)
+                               QTableWidgetItem, QHeaderView, QScrollArea, QCheckBox,
+                               QFileDialog)
 
-from . import actions, gpu, network, platform_info, resolume, sysinfo
+from . import (actions, gpu, network, platform_info, resolume, sysinfo,
+               readiness, reso_prefs, content_check)
+from PySide6.QtGui import QColor
 from .gauge import RingGauge, CoreBars, ACCENT
-from .widgets import ReaderThread
+from .widgets import ReaderThread, ToggleSwitch
 
 AJA_TOOLS_HINTS = ["AJA*.exe", "AJA*Installer*.exe"]
 AJA_URL = "https://www.aja.com/support/kona"
@@ -90,7 +93,7 @@ def _btn_css(primary=False):
 
 
 class HubPage(QWidget):
-    def __init__(self, blindagem_widget, manage_scroll, manage_sections, parent=None):
+    def __init__(self, manage_widget, parent=None):
         super().__init__(parent)
         self._threads = []
         self._arena = _find_arena_installs()
@@ -111,12 +114,15 @@ class HubPage(QWidget):
         rightw.setLayout(right)
         root.addWidget(rightw, 1)
 
+        self._content_problem = None
         self.stack.addWidget(self._build_dashboard())
+        self.stack.addWidget(self._build_readiness())
         self.stack.addWidget(self._build_simple_card_page("displays"))
         self.stack.addWidget(self._build_simple_card_page("network"))
         self.stack.addWidget(self._build_simple_card_page("resolume"))
+        self.stack.addWidget(self._build_content())
         self.stack.addWidget(self._build_platform())
-        self.stack.addWidget(self._build_manage(blindagem_widget, manage_scroll, manage_sections))
+        self.stack.addWidget(manage_widget)
 
         self.tabs.buttons()[0].setChecked(True)
         self.stack.setCurrentIndex(0)
@@ -132,6 +138,7 @@ class HubPage(QWidget):
         self.refresh_reso()
         self.refresh_drives()
         self.refresh_platform()
+        self.refresh_readiness()
 
     def _build_sidebar(self):
         bar = QFrame()
@@ -181,7 +188,7 @@ class HubPage(QWidget):
         lay.addWidget(allsrv)
 
         lay.addStretch(1)
-        ver = QLabel("Resolume HUB Pro  v1.5")
+        ver = QLabel("Resolume HUB Pro  v1.0.2")
         ver.setStyleSheet("color:#5A5A5A;font-size:11px;background:transparent;")
         lay.addWidget(ver)
         return bar
@@ -195,7 +202,8 @@ class HubPage(QWidget):
         lay.setSpacing(28)
         self.tabs = QButtonGroup(self)
         self.tabs.setExclusive(True)
-        for i, nm in enumerate(["Dashboard", "Displays", "Network", "Resolume", "Plataforma", "Manage"]):
+        for i, nm in enumerate(["Dashboard", "Check Server", "Displays", "Network",
+                                "Resolume", "Conteúdos", "Plataforma", "Manage"]):
             b = QPushButton(nm)
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
@@ -215,12 +223,14 @@ class HubPage(QWidget):
         if idx == 0:
             self.refresh_perf(); self.refresh_net(); self.refresh_drives()
         elif idx == 1:
-            self.refresh_displays()
+            self.refresh_readiness()
         elif idx == 2:
-            self.refresh_net()
+            self.refresh_displays()
         elif idx == 3:
-            self.refresh_reso()
+            self.refresh_net()
         elif idx == 4:
+            self.refresh_reso()
+        elif idx == 6:
             self.refresh_platform()
 
     def _tick(self):
@@ -402,6 +412,11 @@ class HubPage(QWidget):
             self.disp_table.setHorizontalHeaderLabels(["Display", "Monitor", "Resolution", "GPU", "Primary"])
             _style_table(self.disp_table)
             cl.addWidget(self.disp_table)
+            self.disp_note = QLabel("Regra de ouro: todas as saídas do Resolume na GPU dedicada, "
+                                    "nunca na iGPU (a vermelho em baixo).")
+            self.disp_note.setWordWrap(True)
+            self.disp_note.setStyleSheet(f"color:{MUTED};font-size:11px;background:transparent;")
+            cl.addWidget(self.disp_note)
             lay.addWidget(card)
         elif kind == "network":
             card, cl, _, _ = _card("Network interfaces")
@@ -410,6 +425,21 @@ class HubPage(QWidget):
             _style_table(self.net_table2)
             cl.addWidget(self.net_table2)
             lay.addWidget(card)
+            out_card, ol, _, _ = _card("ArtNet / NDI / Saídas")
+            self.net_art_lbl = QLabel("—")
+            self.net_art_lbl.setWordWrap(True)
+            self.net_art_lbl.setTextFormat(Qt.RichText)
+            self.net_art_lbl.setStyleSheet("color:#DADADA;font-size:12px;background:transparent;")
+            ol.addWidget(self.net_art_lbl)
+            self.net_cap_lbl = QLabel("Placas de captura/saída: —")
+            self.net_cap_lbl.setWordWrap(True)
+            self.net_cap_lbl.setStyleSheet(f"color:{MUTED};font-size:12px;background:transparent;")
+            ol.addWidget(self.net_cap_lbl)
+            lb = QPushButton("Criar loopback NDI")
+            lb.setStyleSheet(_btn_css())
+            lb.clicked.connect(self.on_ndi_loopback)
+            ol.addWidget(lb, 0, Qt.AlignLeft)
+            lay.addWidget(out_card)
         elif kind == "resolume":
             card, cl, _, _ = _card("Resolume (OSC / REST)")
             self.reso_table = QTableWidget(0, 2)
@@ -428,34 +458,20 @@ class HubPage(QWidget):
             row.addStretch(1)
             cl.addLayout(row)
             lay.addWidget(card)
+            pref_card, pl, _, _ = _card("Preferências do Resolume")
+            self.reso_pref_lbl = QLabel("—")
+            self.reso_pref_lbl.setTextFormat(Qt.RichText)
+            self.reso_pref_lbl.setWordWrap(True)
+            self.reso_pref_lbl.setStyleSheet("color:#DADADA;font-size:12px;background:transparent;")
+            pl.addWidget(self.reso_pref_lbl)
+            pb = QPushButton("Ler preferences.xml")
+            pb.setStyleSheet(_btn_css())
+            pb.clicked.connect(self.refresh_prefs)
+            pl.addWidget(pb, 0, Qt.AlignLeft)
+            lay.addWidget(pref_card)
         lay.addStretch(1)
         scroll.setWidget(host)
         return scroll
-
-    def _build_manage(self, blindagem_widget, scroll, sections):
-        page = QWidget()
-        lay = QHBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        menu = QListWidget()
-        menu.setFixedWidth(230)
-        menu.setStyleSheet(
-            "QListWidget{background:#141414;border:none;color:#C7C7C7;font-size:13px;outline:0;}"
-            "QListWidget::item{padding:12px 18px;}"
-            "QListWidget::item:selected{background:#1E1E1E;color:" + ACCENT + ";"
-            "border-left:3px solid " + ACCENT + ";}")
-        for name, _grp in sections:
-            menu.addItem(name)
-
-        def jump(row):
-            if 0 <= row < len(sections):
-                scroll.ensureWidgetVisible(sections[row][1], 0, 40)
-
-        menu.currentRowChanged.connect(jump)
-        lay.addWidget(menu)
-        lay.addWidget(blindagem_widget, 1)
-        menu.setCurrentRow(0)
-        return page
 
     def _run(self, fn, on_result):
         t = ReaderThread(fn)
@@ -466,11 +482,12 @@ class HubPage(QWidget):
 
     def refresh_perf(self):
         self._run(lambda: (sysinfo.read_cpu(), sysinfo.read_ram(), gpu.read_gpus_full(),
-                           gpu.read_displays(), gpu.read_all_gpus(), gpu.read_gpu_usage_counters()),
+                           gpu.read_displays(), gpu.read_all_gpus(), gpu.read_gpu_usage_counters(),
+                           gpu.read_adapter_memory(), gpu.read_vram_total_mb()),
                   self._show_perf)
 
     def _show_perf(self, data):
-        cpu, ram, gpus_full, displays, all_gpus, usage = data
+        cpu, ram, gpus_full, displays, all_gpus, usage, adapter_mem, vram_total = data
         self._populate_gpu_info(all_gpus, displays, cpu.name, usage)
         self.lbl_cpu_name.setText(cpu.name)
         self.g_cpu_usage.set_value(cpu.usage_pct)
@@ -489,12 +506,19 @@ class HubPage(QWidget):
             self.g_gpu_mem.set_value(g["mem"] or 0, f"{int(g['mem'] or 0)}%")
             self.g_gpu_temp.set_value(min(g["temp"] or 0, 100), f"{int(g['temp'] or 0)}°C")
         else:
-            u = usage.get(0)
+            u = gpu.pick_gpu_usage(usage)
             if u is None:
                 self.g_gpu_usage.set_unknown("N/A")
             else:
                 self.g_gpu_usage.set_value(u, f"{int(u)}%")
-            self.g_gpu_mem.set_unknown("—")
+            used_mb = max(adapter_mem.values()) if adapter_mem else None
+            pct = gpu.vram_pct(used_mb, vram_total)
+            if pct is not None:
+                self.g_gpu_mem.set_value(pct, f"{pct:.0f}%")
+            elif used_mb:
+                self.g_gpu_mem.set_unknown(f"{used_mb / 1024:.1f} GB")
+            else:
+                self.g_gpu_mem.set_unknown("—")
             self.g_gpu_temp.set_unknown("—")
 
     def _populate_gpu_info(self, all_gpus, displays, cpu_name="", usage=None):
@@ -548,6 +572,8 @@ class HubPage(QWidget):
 
     def refresh_net(self):
         self._run(network.read_nics, self._show_net)
+        if hasattr(self, "net_cap_lbl"):
+            self._run(network.read_capture_devices, self._show_capture)
 
     def _show_net(self, nics):
         self.net_table.setRowCount(len(nics))
@@ -565,6 +591,15 @@ class HubPage(QWidget):
                 for c, v in enumerate([n.name, n.status, n.ipv4 or "-", n.mask or "-",
                                        n.gateway or "-", n.speed]):
                     self._put(self.net_table2, r, c, v)
+        if hasattr(self, "net_art_lbl"):
+            cnt = network.active_nic_count(nics)
+            art = network.guess_artnet_nic(nics)
+            parts = [f"NIC do ArtNet (2.x/10.x): <b>{art or 'não detetada'}</b>",
+                     f"NICs ativas: {cnt}"]
+            if cnt > 1:
+                parts.append("<span style='color:#E0A93B'>Mais do que uma NIC ativa — em ArtNet "
+                             "broadcast podem entrar em conflito. Isola a rede de luz.</span>")
+            self.net_art_lbl.setText("<br>".join(parts))
 
     def refresh_displays(self):
         self._run(gpu.read_displays, self._show_displays)
@@ -578,9 +613,12 @@ class HubPage(QWidget):
             for c, v in enumerate([d.device, d.monitor, f"{d.width}x{d.height}@{d.hz}Hz",
                                    d.gpu, "Sim" if d.primary else ""]):
                 self._put(self.disp_table, r, c, v)
+            if gpu.is_integrated(d.gpu):
+                self.disp_table.item(r, 3).setForeground(QColor("#E24B4A"))
 
     def refresh_reso(self):
         self._run(lambda: (resolume.check_rest(), resolume.osc_ports()), self._show_reso)
+        self.refresh_prefs()
 
     def _show_reso(self, data):
         if not hasattr(self, "reso_table"):
@@ -669,24 +707,12 @@ class HubPage(QWidget):
         self._bios_checks = {}
         saved = platform_info.load_checklist(socket.gethostname())
         for item in self._bios_items:
-            cb = QCheckBox(item)
+            cb = ToggleSwitch(item)
             cb.setChecked(bool(saved.get(item)))
             cb.stateChanged.connect(self._save_bios_checklist)
             cl.addWidget(cb)
             self._bios_checks[item] = cb
         lay.addWidget(chk_card)
-
-        aja_card, al, _, _ = _card("Software AJA (opcional)")
-        self.aja_lbl = QLabel("Para placas AJA (Kona/Io). Coloca o instalador em tools/ ao lado do Hub, "
-                              "ou usa o botão para abrir a página oficial da AJA.")
-        self.aja_lbl.setWordWrap(True)
-        self.aja_lbl.setStyleSheet(f"color:{MUTED};font-size:11px;background:transparent;")
-        al.addWidget(self.aja_lbl)
-        ajb = QPushButton("Instalar software AJA")
-        ajb.setStyleSheet(_btn_css())
-        ajb.clicked.connect(self.on_aja)
-        al.addWidget(ajb, 0, Qt.AlignLeft)
-        lay.addWidget(aja_card)
 
         lay.addStretch(1)
         scroll.setWidget(host)
@@ -715,28 +741,281 @@ class HubPage(QWidget):
                     "controlo a uma saída da motherboard.</span>")
         self.igpu_lbl.setText(txt)
 
-    def _find_aja(self):
-        dirs = [os.path.join(os.path.dirname(sys.executable), "tools")]
-        if not getattr(sys, "frozen", False):
-            dirs.append(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "tools"))
-        for d in dirs:
-            for pat in AJA_TOOLS_HINTS:
-                hits = glob.glob(os.path.join(d, pat))
-                if hits:
-                    return hits[0]
-        return None
+    # ---------- Frente A/D: Pronto p/ Show ----------
+    def _resolume_exes(self):
+        paths = []
+        if self._arena:
+            paths.append(self._arena[0][1])
+        for n in ("Alley.exe", "Wire.exe"):
+            p = self._sibling_exe(n)
+            if p:
+                paths.append(p)
+        return paths
 
-    def on_aja(self):
-        exe = self._find_aja()
-        if exe:
-            try:
-                subprocess.Popen([exe], cwd=os.path.dirname(exe))
-                self.aja_lbl.setText("A iniciar o instalador AJA: " + os.path.basename(exe))
-                return
-            except OSError:
-                pass
-        webbrowser.open(AJA_URL)
-        self.aja_lbl.setText("Instalador AJA não encontrado em tools/. Abri a página oficial da AJA para download.")
+    def _build_readiness(self):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea{border:none;background:transparent;}")
+        host = QWidget()
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setSpacing(16)
+
+        self.ready_summary = QLabel("A verificar…")
+        self.ready_summary.setStyleSheet("color:#FFFFFF;font-size:18px;font-weight:bold;background:transparent;")
+        lay.addWidget(self.ready_summary)
+
+        auto_card, al, _, _ = _card("Verificações automáticas")
+        self.ready_table = QTableWidget(0, 3)
+        self.ready_table.setHorizontalHeaderLabels(["Verificação", "Estado", "Detalhe"])
+        _style_table(self.ready_table)
+        al.addWidget(self.ready_table)
+        row = QHBoxLayout()
+        b1 = QPushButton("Re-verificar")
+        b1.setStyleSheet(_btn_css())
+        b1.clicked.connect(self.refresh_readiness)
+        b2 = QPushButton("Aplicar correções automáticas")
+        b2.setStyleSheet(_btn_css(primary=True))
+        b2.clicked.connect(self.on_apply_fixes)
+        row.addWidget(b1)
+        row.addWidget(b2)
+        row.addStretch(1)
+        al.addLayout(row)
+        self.ready_fix_lbl = QLabel("")
+        self.ready_fix_lbl.setWordWrap(True)
+        self.ready_fix_lbl.setStyleSheet(f"color:{MUTED};font-size:11px;background:transparent;")
+        al.addWidget(self.ready_fix_lbl)
+        lay.addWidget(auto_card)
+
+        man_card, ml, _, _ = _card("Itens manuais (checklist)")
+        self._ready_manual_items = [
+            "Emuladores EDID em cada saída",
+            "Genlock SDI cablado (se canvas único)",
+            "OS/utilizador dedicado de show",
+            "fps da composição fixado (ex. 60)",
+        ]
+        self._ready_manual = {}
+        saved = platform_info.load_checklist("ready_" + socket.gethostname())
+        for it in self._ready_manual_items:
+            cb = ToggleSwitch(it)
+            cb.setChecked(bool(saved.get(it)))
+            cb.stateChanged.connect(self._save_ready_manual)
+            ml.addWidget(cb)
+            self._ready_manual[it] = cb
+        lay.addWidget(man_card)
+        lay.addStretch(1)
+        scroll.setWidget(host)
+        return scroll
+
+    def _save_ready_manual(self):
+        data = {k: cb.isChecked() for k, cb in self._ready_manual.items()}
+        platform_info.save_checklist("ready_" + socket.gethostname(), data)
+
+    def refresh_readiness(self):
+        self._run(self._gather_readiness, self._show_readiness)
+
+    def _gather_readiness(self):
+        exes = self._resolume_exes()
+        displays = gpu.read_displays()
+        nics = network.read_nics()
+        return {
+            "scheme": actions.read_power_scheme(),
+            "cpu_min": actions.read_cpu_min_ac(),
+            "hags": actions.read_hags(),
+            "fso": actions.read_fullscreen_opt(exes),
+            "hc": platform_info.read_high_contrast(),
+            "disp": gpu.display_adapter_status(displays),
+            "nic": network.active_nic_count(nics),
+            "content": self._content_problem,
+        }
+
+    _READY_COLORS = {readiness.OK: "#3FB950", readiness.WARN: "#E0A93B",
+                     readiness.FAIL: "#E24B4A", readiness.NA: "#7A7A7A",
+                     readiness.MANUAL: "#7A7A7A"}
+
+    def _show_readiness(self, d):
+        checks = [
+            readiness.check_power_plan(d["scheme"]),
+            readiness.check_cpu_min(d["cpu_min"]),
+            readiness.check_hags(d["hags"]),
+            readiness.check_fullscreen_opt(d["fso"]),
+            readiness.check_high_contrast(d["hc"]),
+            readiness.check_gpu_drives_outputs(d["disp"]),
+            readiness.check_single_artnet_nic(d["nic"]),
+            readiness.check_content_dxv(d["content"]),
+        ]
+        self._ready_checks = checks
+        overall = readiness.summarize(checks)
+        labels = {readiness.OK: "PRONTO", readiness.WARN: "ATENÇÃO", readiness.FAIL: "NÃO PRONTO"}
+        self.ready_summary.setStyleSheet(
+            f"color:{self._READY_COLORS[overall]};font-size:18px;font-weight:bold;background:transparent;")
+        self.ready_summary.setText("Estado: " + labels.get(overall, "—"))
+        dot = {readiness.OK: "● OK", readiness.WARN: "● aviso", readiness.FAIL: "● falha",
+               readiness.NA: "○ n/d", readiness.MANUAL: "○ manual"}
+        self.ready_table.setRowCount(len(checks))
+        for r, c in enumerate(checks):
+            self._put(self.ready_table, r, 0, c.label)
+            it = QTableWidgetItem(dot.get(c.status, c.status))
+            it.setForeground(QColor(self._READY_COLORS.get(c.status, "#CCCCCC")))
+            self.ready_table.setItem(r, 1, it)
+            self._put(self.ready_table, r, 2, c.detail)
+
+    def on_apply_fixes(self):
+        guard = actions.require_admin(_is_admin())
+        checks = getattr(self, "_ready_checks", [])
+        fixes = {c.fix for c in checks if c.status in (readiness.WARN, readiness.FAIL) and c.fix}
+        if not fixes:
+            self.ready_fix_lbl.setText("Nada a corrigir automaticamente.")
+            return
+        msgs = []
+        if "apply_power" in fixes:
+            msgs.append("Energia: requer administrador" if guard else actions.apply_power_plan().message)
+        if "disable_hags" in fixes:
+            msgs.append("HAGS: requer administrador" if guard else actions.disable_hags().message)
+        if "disable_fso" in fixes:
+            msgs.append(actions.disable_fullscreen_opt(self._resolume_exes()).message)
+        if "fix_theme" in fixes:
+            msgs.append(actions.set_performance_theme().message)
+        self.ready_fix_lbl.setText(" · ".join(m for m in msgs if m))
+        self.refresh_readiness()
+
+    # ---------- Frente D: Conteúdos ----------
+    def _mini_lbl(self, t):
+        l = QLabel(t)
+        l.setStyleSheet(f"color:{MUTED};font-size:12px;background:transparent;")
+        return l
+
+    def _build_content(self):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea{border:none;background:transparent;}")
+        host = QWidget()
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setSpacing(16)
+        card, cl, _, _ = _card("Verificador de conteúdos (DXV / resolução / áudio)")
+        top = QHBoxLayout()
+        self.content_dir = QLineEdit()
+        self.content_dir.setPlaceholderText("Pasta de media…")
+        self.content_dir.setStyleSheet("QLineEdit{background:#1E1E1E;border:1px solid #2C2C2C;"
+                                       "border-radius:6px;padding:6px 10px;color:#CFCFCF;}")
+        pick = QPushButton("Escolher…")
+        pick.setStyleSheet(_btn_css())
+        pick.clicked.connect(self.on_pick_folder)
+        top.addWidget(self.content_dir, 1)
+        top.addWidget(pick)
+        cl.addLayout(top)
+        res = QHBoxLayout()
+        res.addWidget(self._mini_lbl("Composição:"))
+        self.content_w = QLineEdit("1920")
+        self.content_h = QLineEdit("1080")
+        for e in (self.content_w, self.content_h):
+            e.setFixedWidth(70)
+            e.setStyleSheet("QLineEdit{background:#1E1E1E;border:1px solid #2C2C2C;border-radius:6px;"
+                            "padding:4px 8px;color:#CFCFCF;}")
+        res.addWidget(self.content_w)
+        res.addWidget(self._mini_lbl("x"))
+        res.addWidget(self.content_h)
+        scan = QPushButton("Analisar")
+        scan.setStyleSheet(_btn_css(primary=True))
+        scan.clicked.connect(self.on_scan_content)
+        alley = QPushButton("Abrir no Alley")
+        alley.setStyleSheet(_btn_css())
+        alley.clicked.connect(lambda: self._start_exe(self._sibling_exe("Alley.exe")))
+        res.addSpacing(16)
+        res.addWidget(scan)
+        res.addWidget(alley)
+        res.addStretch(1)
+        cl.addLayout(res)
+        self.content_table = QTableWidget(0, 4)
+        self.content_table.setHorizontalHeaderLabels(["Ficheiro", "Codec", "Resolução", "Problemas"])
+        _style_table(self.content_table)
+        cl.addWidget(self.content_table)
+        self.content_note = QLabel("DXV só o Resolume codifica — aqui sinalizamos; converte no Alley. "
+                                   "Precisa do ffprobe (FFmpeg) no PATH.")
+        self.content_note.setWordWrap(True)
+        self.content_note.setStyleSheet(f"color:{MUTED};font-size:11px;background:transparent;")
+        cl.addWidget(self.content_note)
+        lay.addWidget(card)
+        lay.addStretch(1)
+        scroll.setWidget(host)
+        return scroll
+
+    def on_pick_folder(self):
+        d = QFileDialog.getExistingDirectory(self, "Pasta de media")
+        if d:
+            self.content_dir.setText(d)
+
+    def on_scan_content(self):
+        folder = self.content_dir.text().strip()
+        if not folder:
+            self.content_note.setText("Escolhe primeiro a pasta de media.")
+            return
+        try:
+            w = int(self.content_w.text())
+            h = int(self.content_h.text())
+        except ValueError:
+            w = h = None
+        if not content_check.find_ffprobe():
+            self.content_note.setText("ffprobe não está no PATH. Instala o FFmpeg para analisar os ficheiros.")
+            return
+        self.content_note.setText("A analisar…")
+        self._run(lambda: content_check.scan_folder(folder, w, h), self._show_content)
+
+    def _show_content(self, reports):
+        self.content_table.setRowCount(len(reports))
+        nondxv = content_check.count_problem(reports)
+        self._content_problem = nondxv
+        for r, rep in enumerate(reports):
+            info = rep.get("info") or {}
+            codec = info.get("codec_tag") or info.get("codec") or "—"
+            resv = f"{info.get('width')}x{info.get('height')}" if info.get("width") else "—"
+            probs = "; ".join(desc for _, desc in rep.get("issues", [])) or "OK"
+            self._put(self.content_table, r, 0, rep.get("file", ""))
+            self._put(self.content_table, r, 1, codec)
+            self._put(self.content_table, r, 2, resv)
+            it = QTableWidgetItem(probs)
+            it.setForeground(QColor("#3FB950") if probs == "OK" else QColor("#E0A93B"))
+            self.content_table.setItem(r, 3, it)
+        self.content_note.setText(f"{len(reports)} ficheiro(s), {nondxv} com problemas. "
+                                  "Converte os marcados no Alley para DXV3.")
+
+    # ---------- Frente B: prefs do Resolume ----------
+    def refresh_prefs(self):
+        if not hasattr(self, "reso_pref_lbl"):
+            return
+        self._run(reso_prefs.read_prefs, self._show_prefs)
+
+    def _show_prefs(self, data):
+        prefs, path = data
+        if not path:
+            self.reso_pref_lbl.setText("preferences.xml não encontrado (%APPDATA%\\Resolume Arena).")
+            return
+        dma = prefs.get("dma_textures")
+        dma_s = {True: "ON", False: "OFF", None: "?"}[dma]
+        parts = [f"DMA Textures: <b>{dma_s}</b>",
+                 f"OSC: {'on' if prefs.get('osc_enabled') else 'off'} · "
+                 f"in {prefs.get('osc_in') or '—'} / out {prefs.get('osc_out') or '—'}",
+                 f"fps da composição: {prefs.get('comp_fps') or '—'}"]
+        rec = reso_prefs.dma_recommendation(dma)
+        if rec:
+            parts.append(f"<span style='color:#E0A93B'>{rec}</span>")
+        self.reso_pref_lbl.setText("<br>".join(parts))
+
+    # ---------- Frente C: saídas de rede ----------
+    def _show_capture(self, caps):
+        if not hasattr(self, "net_cap_lbl"):
+            return
+        if caps:
+            self.net_cap_lbl.setText(
+                "Placas de captura/saída: " + ", ".join(f"{c['name']} ({c['vendor']})" for c in caps) +
+                ". AJA tem sync/genlock; a BMD não — usa genlock se o canvas é único.")
+        else:
+            self.net_cap_lbl.setText("Placas de captura/saída: nenhuma Decklink/AJA detetada.")
+
+    def on_ndi_loopback(self):
+        res = actions.create_ndi_loopback()
+        self.net_cap_lbl.setText(res.message)
 
     def _put(self, table, r, c, text):
         table.setItem(r, c, QTableWidgetItem(str(text)))

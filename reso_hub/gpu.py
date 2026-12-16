@@ -124,6 +124,19 @@ def recommend_driver(name):
     return "Driver mais recente do fabricante"
 
 
+def display_adapter_status(displays):
+    """Para cada display ativo: nome, adaptador e se esta na iGPU (regra de ouro)."""
+    out = []
+    for d in displays:
+        if not getattr(d, "active", False):
+            continue
+        name = getattr(d, "monitor", "") or getattr(d, "device", "")
+        adapter = getattr(d, "gpu", "") or ""
+        out.append({"name": name, "adapter": adapter,
+                    "on_integrated": is_integrated(adapter)})
+    return out
+
+
 def read_all_gpus():
     """Enumera todas as GPUs (dedicadas + integradas) com VRAM e driver (WMI)."""
     try:
@@ -178,6 +191,64 @@ def read_gpu_usage_counters():
         except (TypeError, ValueError):
             continue
     return out
+
+
+def pick_gpu_usage(usage):
+    """Maior utilizacao entre as GPUs fisicas (a dedicada costuma ser a mais alta)."""
+    return max(usage.values()) if usage else None
+
+
+def vram_pct(used_mb, total_mb):
+    """Percentagem de VRAM usada. None se faltar algum valor."""
+    if not used_mb or not total_mb:
+        return None
+    return max(0.0, min(100.0, used_mb / total_mb * 100))
+
+
+def read_adapter_memory():
+    """Memoria de GPU dedicada em uso por GPU fisica (MB), via contadores do Windows."""
+    script = ("$s=(Get-Counter '\\GPU Process Memory(*)\\Dedicated Usage' "
+              "-ErrorAction SilentlyContinue).CounterSamples; "
+              "$s | Group-Object { ($_.InstanceName -split '_phys_')[1] -split '_' | "
+              "Select-Object -First 1 } | ForEach-Object { [pscustomobject]@{ phys=$_.Name; "
+              "used=[math]::Round((($_.Group | Measure-Object CookedValue -Sum).Sum)/1048576,0) } }")
+    try:
+        rows = run_ps_json(script)
+    except Exception:
+        return {}
+    if isinstance(rows, dict):
+        rows = [rows]
+    out = {}
+    for r in rows or []:
+        try:
+            out[int(r.get("phys"))] = float(r.get("used") or 0)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def read_vram_total_mb():
+    """VRAM total real (MB) do registo (qwMemorySize, maior adaptador). None se nao achar."""
+    script = ("$g='{4d36e968-e325-11ce-bfc1-08002be10318}'; "
+              "$v=Get-ChildItem \"HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\$g\" "
+              "-ErrorAction SilentlyContinue | ForEach-Object { (Get-ItemProperty $_.PSPath "
+              "-ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize' } | "
+              "Where-Object { $_ -gt 0 }; [pscustomobject]@{ total=[int64](($v | "
+              "Measure-Object -Maximum).Maximum) }")
+    try:
+        rows = run_ps_json(script)
+    except Exception:
+        rows = []
+    if isinstance(rows, dict):
+        rows = [rows]
+    for r in rows or []:
+        try:
+            t = int(r.get("total") or 0) if isinstance(r, dict) else int(r)
+            if t > 0:
+                return t // 1048576
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 def read_gpus_full():

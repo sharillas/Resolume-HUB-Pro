@@ -1,8 +1,48 @@
-"""Widgets partilhados do Reso Hub: HubCard e ReaderThread."""
-from PySide6.QtCore import Qt, QThread, Signal
+"""Widgets partilhados do Reso Hub: HubCard, ReaderThread e ToggleSwitch."""
+from PySide6.QtCore import Qt, QThread, Signal, QRectF, QSize
+from PySide6.QtGui import QColor, QPainter, QFontMetrics
 from PySide6.QtWidgets import (QGroupBox, QVBoxLayout, QHBoxLayout, QLabel,
                                QPushButton, QTableWidget, QTableWidgetItem,
-                               QHeaderView, QWidget)
+                               QHeaderView, QWidget, QCheckBox)
+
+ACCENT = "#00C2CB"
+
+
+class ToggleSwitch(QCheckBox):
+    """Interruptor on/off desenhado (pista + bolinha deslizante) + etiqueta."""
+
+    TRACK_W = 44
+    TRACK_H = 22
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumHeight(28)
+
+    def sizeHint(self):
+        fm = QFontMetrics(self.font())
+        return QSize(self.TRACK_W + 12 + fm.horizontalAdvance(self.text()) + 8, 30)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        y = (self.height() - self.TRACK_H) // 2
+        track = QRectF(0, y, self.TRACK_W, self.TRACK_H)
+        on = self.isChecked()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(ACCENT) if on else QColor("#3A3A3A"))
+        p.drawRoundedRect(track, self.TRACK_H / 2, self.TRACK_H / 2)
+        d = self.TRACK_H - 6
+        kx = (self.TRACK_W - d - 3) if on else 3
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawEllipse(QRectF(kx, y + 3, d, d))
+        p.setPen(QColor("#CFCFCF") if self.isEnabled() else QColor("#6A6A6A"))
+        tr = QRectF(self.TRACK_W + 12, 0, self.width() - self.TRACK_W - 12, self.height())
+        p.drawText(tr, Qt.AlignVCenter | Qt.AlignLeft, self.text())
+        p.end()
 
 _STATUS_COLORS = {"ok": "#3FB950", "warn": "#D29922", "error": "#F85149"}
 _NEUTRAL = "#8B949E"

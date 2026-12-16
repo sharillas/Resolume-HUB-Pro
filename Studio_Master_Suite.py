@@ -21,7 +21,8 @@ import ctypes
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                              QHBoxLayout, QCheckBox, QPushButton, QLabel, 
                              QGroupBox, QTextEdit, QMessageBox, QScrollArea, 
-                             QStackedWidget, QComboBox, QProgressBar)
+                             QStackedWidget, QComboBox, QProgressBar, QListWidget,
+                             QTableWidget, QTableWidgetItem, QFileDialog, QHeaderView, QLineEdit)
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QFont, QIcon
 
@@ -69,7 +70,7 @@ class WorkerThread(QThread):
     def run(self):
         startupinfo = None
         creationflags = 0
-        if os.name == 'win32':
+        if os.name == 'nt':
             startupinfo = subprocess.STARTUPINFO()
             startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             startupinfo.wShowWindow = subprocess.SW_HIDE
@@ -183,22 +184,13 @@ class MasterStudioOptimizer(QMainWindow):
                 letter-spacing: 0.5px;
             }
             QCheckBox {
-                spacing: 10px;
+                spacing: 0px;
                 color: #C2C7D0;
-                padding: 4px 0px;
                 background-color: transparent;
             }
             QCheckBox::indicator {
-                width: 42px;
-                height: 22px;
-                border-radius: 11px;
-                border: none;
-                background-color: #3A3A3A;
-                image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='42' height='22'><circle cx='11' cy='11' r='8' fill='%23D7D7D7'/></svg>");
-            }
-            QCheckBox::indicator:checked {
-                background-color: #00C2CB;
-                image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='42' height='22'><circle cx='31' cy='11' r='8' fill='%23FFFFFF'/></svg>");
+                width: 0px;
+                height: 0px;
             }
             QPushButton {
                 background-color: #2F343D;
@@ -281,7 +273,7 @@ class MasterStudioOptimizer(QMainWindow):
         self.init_optimizer_page()
         from reso_hub.hub_page import HubPage
         from reso_hub import gpu as _gpu
-        self.hub_page = HubPage(self.optimizer_page, self.optimizer_scroll, self.manage_sections)
+        self.hub_page = HubPage(self.optimizer_page)
         self.stacked_widget.addWidget(self.hub_page)
         self.gpu_mode = "nvidia" if _gpu.find_nvidia_smi() else "amd"
         self.resize(1180, 820)
@@ -324,265 +316,592 @@ class MasterStudioOptimizer(QMainWindow):
 
         self.stacked_widget.addWidget(page)
 
-    def init_optimizer_page(self):
-        page = QWidget()
-        main_layout = QVBoxLayout(page)
-        main_layout.setContentsMargins(15, 15, 15, 15)
+    def _mbtn(self):
+        return ("QPushButton{background:#242424;border:1px solid #3A3A3A;border-radius:6px;"
+                "padding:8px 14px;color:#EDEDED;}QPushButton:hover{border-color:#00C2CB;}")
 
+    def _mk_toggle(self, text, checked=True):
+        from reso_hub.widgets import ToggleSwitch
+        t = ToggleSwitch(text)
+        t.setChecked(checked)
+        return t
+
+    def _mk_panel(self, title, items):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        
-        scroll_content = QWidget()
-        scroll_content.setObjectName("scrollContent")
-        
-        scroll_layout = QVBoxLayout(scroll_content)
-        scroll_layout.setSpacing(12)
-        scroll_layout.setContentsMargins(0, 0, 8, 0)
+        scroll.setStyleSheet("QScrollArea{border:none;background:transparent;}")
+        inner = QWidget()
+        l = QVBoxLayout(inner)
+        l.setContentsMargins(26, 22, 26, 22)
+        l.setSpacing(12)
+        h = QLabel(title)
+        h.setStyleSheet("color:#FFFFFF;font-size:16px;font-weight:bold;background:transparent;")
+        l.addWidget(h)
+        for it in items:
+            if isinstance(it, str):
+                lb = QLabel(it)
+                lb.setWordWrap(True)
+                lb.setStyleSheet("color:#9A9A9A;font-size:12px;background:transparent;")
+                l.addWidget(lb)
+            else:
+                l.addWidget(it)
+        l.addStretch(1)
+        scroll.setWidget(inner)
+        return scroll
 
-        header_layout = QHBoxLayout()
-        
-        self.btn_back = QPushButton("⬅ Voltar")
-        self.btn_back.setObjectName("btnBack")
-        self.btn_back.setFixedWidth(90)
-        self.btn_back.clicked.connect(lambda: self.go_back_home())
+    def init_optimizer_page(self):
+        ACC = "#00C2CB"
+        page = QWidget()
+        page.setStyleSheet("QWidget{background:#0E0E0E;color:#E6E6E6;}")
+        root = QHBoxLayout(page)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        header_titles = QVBoxLayout()
-        self.lbl_suite_title = QLabel("RESOLUME & PIXERA — STUDIO CONTROL SUITE")
-        self.lbl_suite_title.setFont(QFont("Segoe UI", 15, QFont.Bold))
-        self.lbl_suite_title.setStyleSheet("color: #FFFFFF; background: transparent;")
-        
-        self.lbl_suite_sub = QLabel("Otimização de Kernel para Windows 11 Pro for Workstations")
-        self.lbl_suite_sub.setStyleSheet("color: #8B949E; font-size: 12px; background: transparent;")
+        self.manage_menu = QListWidget()
+        self.manage_menu.setFixedWidth(240)
+        self.manage_menu.setStyleSheet(
+            "QListWidget{background:#141414;border:none;color:#C7C7C7;font-size:13px;outline:0;}"
+            "QListWidget::item{padding:12px 18px;}"
+            "QListWidget::item:selected{background:#1E1E1E;color:" + ACC + ";border-left:3px solid " + ACC + ";}")
+        root.addWidget(self.manage_menu)
 
-        header_titles.addWidget(self.lbl_suite_title)
-        header_titles.addWidget(self.lbl_suite_sub)
+        rightw = QWidget()
+        right = QVBoxLayout(rightw)
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        self.manage_stack = QStackedWidget()
+        right.addWidget(self.manage_stack, 1)
+        root.addWidget(rightw, 1)
 
-        header_layout.addWidget(self.btn_back)
-        header_layout.addLayout(header_titles)
-        scroll_layout.addLayout(header_layout)
+        self.chk_power = self._mk_toggle("Plano de Energia 'Desempenho Máximo' (Ultimate Performance)")
+        self.chk_mpo = self._mk_toggle("Desativar MPO (Multiplane Overlay — elimina stuttering de vídeo)")
+        self.chk_priority = self._mk_toggle("Ajustar Win32PrioritySeparation (prioridade de threads)")
+        self.chk_pagefile = self._mk_toggle("Pagefile fixo em 16GB no C:\\")
+        self.chk_bsod = self._mk_toggle("Desativar reinício automático em BSOD")
+        p1 = self._mk_panel("Sistema & Kernel", [self.chk_power, self.chk_mpo, self.chk_priority,
+                                                 self.chk_pagefile, self.chk_bsod])
 
-        # 1. Sistema Operacional & Estabilidade
-        sys_group = QGroupBox("1. Sistema Operacional, Kernel & Estabilidade Crítica")
-        sys_layout = QVBoxLayout()
-        sys_layout.setSpacing(4)
-        
-        self.chk_power = QCheckBox("Ativar Plano de Energia 'Desempenho Máximo' (Ultimate Performance)")
-        self.chk_power.setChecked(True)
-        self.chk_mpo = QCheckBox("Desativar MPO (Multiplane Overlay - Elimina Stuttering de Vídeo)")
-        self.chk_mpo.setChecked(True)
-        self.chk_priority = QCheckBox("Ajustar Win32PrioritySeparation (Prioridade de Threads em Primeiro Plano)")
-        self.chk_priority.setChecked(True)
-        self.chk_pagefile = QCheckBox("Definir Pagefile (Memória Virtual) Fixo em 16GB no C:\\")
-        self.chk_pagefile.setChecked(True)
-        self.chk_bsod = QCheckBox("Desativar Reinicialização Automática em caso de BSOD (Tela Azul)")
-        self.chk_bsod.setChecked(True)
+        self.chk_clean_cache = self._mk_toggle("Limpeza profunda (Resolume Cache + Temp Windows + DirectX Shaders)")
+        p2 = self._mk_panel("Limpeza de Cache", [self.chk_clean_cache])
 
-        for chk in [self.chk_power, self.chk_mpo, self.chk_priority, self.chk_pagefile, self.chk_bsod]:
-            sys_layout.addWidget(chk)
-        sys_group.setLayout(sys_layout)
-        scroll_layout.addWidget(sys_group)
+        self.chk_eee = self._mk_toggle("Desativar Energy Efficient Ethernet (previne jitter DMX/rede)")
+        p3 = self._mk_panel("Rede & Protocolos (ArtNet / sACN / NDI)", [self.chk_eee])
 
-        # 2. Limpeza de Caches
-        cache_group = QGroupBox("2. Limpeza de Caches & Arquivos Temporários")
-        cache_layout = QVBoxLayout()
-        self.chk_clean_cache = QCheckBox("Executar Limpeza Profunda (Resolume Cache + Temp Windows + DirectX Shaders)")
-        self.chk_clean_cache.setChecked(True)
-        cache_layout.addWidget(self.chk_clean_cache)
-        cache_group.setLayout(cache_layout)
-        scroll_layout.addWidget(cache_group)
+        self.chk_uwp = self._mk_toggle("Remover apps UWP nativos (Xbox, Cortana, Maps, Skype, Zune…)")
+        self.chk_onedrive = self._mk_toggle("Encerrar e desativar Microsoft OneDrive")
+        self.chk_update_block = self._mk_toggle("Bloquear o serviço Windows Update (wuauserv)")
+        self.chk_defender = self._mk_toggle("Políticas de desativação do Windows Defender")
+        p4 = self._mk_panel("Debloat & Defender", [self.chk_uwp, self.chk_onedrive,
+                                                   self.chk_update_block, self.chk_defender])
 
-        # 3. Rede
-        net_group = QGroupBox("3. Rede & Protocolos de Controle (ArtNet / sACN / NDI)")
-        net_layout = QVBoxLayout()
-        self.chk_eee = QCheckBox("Desativar 'Energy Efficient Ethernet' (Previne jitter em pacotes DMX/Rede)")
-        self.chk_eee.setChecked(True)
-        net_layout.addWidget(self.chk_eee)
-        net_group.setLayout(net_layout)
-        scroll_layout.addWidget(net_group)
+        self.chk_gpu_power = self._mk_toggle("Forçar máximo desempenho energético na GPU dedicada")
+        self.chk_hags = self._mk_toggle("Desativar HAGS (Hardware-Accelerated GPU Scheduling)")
+        self.chk_gamebar = self._mk_toggle("Corrigir Game Bar / GameDVR ao abrir o Resolume Arena")
+        p5 = self._mk_panel("GPU & Render", [self.chk_gpu_power, self.chk_hags, self.chk_gamebar])
 
-        # 4. Debloat Profundo & Defender
-        debloat_group = QGroupBox("4. Limpeza de Bloatware, Apps UWP & Windows Defender")
-        debloat_layout = QVBoxLayout()
-        debloat_layout.setSpacing(4)
-        
-        self.chk_uwp = QCheckBox("Remover Apps UWP Nativos (Xbox, Cortana, Maps, Skype, Zune, etc.)")
-        self.chk_uwp.setChecked(True)
-        self.chk_onedrive = QCheckBox("Encerrar e Desativar Microsoft OneDrive")
-        self.chk_onedrive.setChecked(True)
-        self.chk_update_block = QCheckBox("Bloquear Totalmente o Serviço do Windows Update (wuauserv)")
-        self.chk_update_block.setChecked(True)
-        self.chk_defender = QCheckBox("Configurar Políticas de Desativação do Windows Defender")
-        self.chk_defender.setChecked(True)
-
-        for chk in [self.chk_uwp, self.chk_onedrive, self.chk_update_block, self.chk_defender]:
-            debloat_layout.addWidget(chk)
-        debloat_group.setLayout(debloat_layout)
-        scroll_layout.addWidget(debloat_group)
-
-        # 5. GPU
-        self.gpu_group = QGroupBox("5. Ajustes de Placa de Vídeo & Renderização")
-        gpu_layout = QVBoxLayout()
-        gpu_layout.setSpacing(4)
-        
-        self.chk_gpu_power = QCheckBox("Forçar Gerenciamento de Energia para 'Desempenho Máximo'")
-        self.chk_gpu_power.setChecked(True)
-        self.chk_hags = QCheckBox("Desativar HAGS (Hardware-Accelerated GPU Scheduling)")
-        self.chk_hags.setChecked(True)
-        self.chk_gamebar = QCheckBox("Corrigir Gaming Overlay (Game Bar / GameDVR) ao abrir o Resolume Arena")
-        self.chk_gamebar.setChecked(True)
-
-        gpu_layout.addWidget(self.chk_gpu_power)
-        gpu_layout.addWidget(self.chk_hags)
-        gpu_layout.addWidget(self.chk_gamebar)
-        self.gpu_group.setLayout(gpu_layout)
-        scroll_layout.addWidget(self.gpu_group)
-
-        # 6. Backup de Drivers
-        drivers_group = QGroupBox("6. Backup & Clonagem de Drivers (para PC idêntico)")
-        drivers_layout = QVBoxLayout()
-        drivers_layout.setSpacing(6)
-
-        lbl_drivers = QLabel("Exporta todos os drivers instalados (DISM) para C:\\Drivers_Backup.\nCopie a pasta para outro PC com o mesmo modelo e Windows e clique em Restaurar.")
-        lbl_drivers.setWordWrap(True)
-        lbl_drivers.setStyleSheet("color: #8B949E; font-size: 12px; background: transparent;")
-        drivers_layout.addWidget(lbl_drivers)
-
-        drivers_btn_row = QHBoxLayout()
-        drivers_btn_row.setSpacing(10)
         self.btn_drv_backup = QPushButton("💾 Backup de Drivers")
+        self.btn_drv_backup.setStyleSheet(self._mbtn())
         self.btn_drv_backup.clicked.connect(self.run_driver_backup)
         self.btn_drv_restore = QPushButton("🔧 Restaurar Drivers")
+        self.btn_drv_restore.setStyleSheet(self._mbtn())
         self.btn_drv_restore.clicked.connect(self.run_driver_restore)
-        drivers_btn_row.addWidget(self.btn_drv_backup)
-        drivers_btn_row.addWidget(self.btn_drv_restore)
-        drivers_layout.addLayout(drivers_btn_row)
-        drivers_group.setLayout(drivers_layout)
-        scroll_layout.addWidget(drivers_group)
+        drv_row = QWidget()
+        drl = QHBoxLayout(drv_row)
+        drl.setContentsMargins(0, 0, 0, 0)
+        drl.addWidget(self.btn_drv_backup)
+        drl.addWidget(self.btn_drv_restore)
+        drl.addStretch(1)
+        p6 = self._mk_panel("Drivers (backup & clonagem)",
+                            ["Exporta todos os drivers (DISM) para C:\\Drivers_Backup. Copia a pasta para um "
+                             "PC idêntico e clica em Restaurar.", drv_row])
 
-        # 7. Blindagem Total de Segurança
-        sec_group = QGroupBox("7. Blindagem Total de Segurança & Silêncio (Produção em Tempo Real)")
-        sec_layout = QVBoxLayout()
-        sec_layout.setSpacing(4)
+        self.chk_tamper = self._mk_toggle("Desativar Proteção Tamper (ver instruções no log se bloqueada)")
+        self.chk_kill_defender = self._mk_toggle("Matar Windows Defender (serviços, RT e políticas)")
+        self.chk_smartscreen = self._mk_toggle("Desativar SmartScreen (Explorer, Edge e Apps)")
+        self.chk_sac = self._mk_toggle("Desativar Smart App Control (requer reinício)")
+        self.chk_sechealth = self._mk_toggle("Remover Windows Security e silenciar Security Center")
+        self.chk_vbs = self._mk_toggle("Desativar Core Isolation / VBS / Memory Integrity (requer reinício)")
+        self.chk_sounds = self._mk_toggle("Silenciar sons do sistema (esquema 'Sem Sons')")
+        self.chk_firewall = self._mk_toggle("Desativar Windows Firewall (só redes de show isoladas)", False)
+        self.chk_uac = self._mk_toggle("UAC: elevar sem prompt (administração silenciosa)", False)
+        p7 = self._mk_panel("Segurança & Silêncio",
+                            [self.chk_tamper, self.chk_kill_defender, self.chk_smartscreen, self.chk_sac,
+                             self.chk_sechealth, self.chk_vbs, self.chk_sounds, self.chk_firewall, self.chk_uac])
 
-        self.chk_tamper = QCheckBox("Desativar Proteção Tamper (se bloqueada, seguir instruções do log)")
-        self.chk_tamper.setChecked(True)
-        self.chk_kill_defender = QCheckBox("Matar Windows Defender (serviços, proteção em tempo real e políticas)")
-        self.chk_kill_defender.setChecked(True)
-        self.chk_smartscreen = QCheckBox("Desativar SmartScreen (Explorer, Edge e Apps)")
-        self.chk_smartscreen.setChecked(True)
-        self.chk_sac = QCheckBox("Desativar Smart App Control (requer reinício)")
-        self.chk_sac.setChecked(True)
-        self.chk_sechealth = QCheckBox("Remover app Windows Security e silenciar Security Center")
-        self.chk_sechealth.setChecked(True)
-        self.chk_vbs = QCheckBox("Desativar Core Isolation / VBS / Memory Integrity (requer reinício)")
-        self.chk_vbs.setChecked(True)
-        self.chk_sounds = QCheckBox("Silenciar Sons do Sistema (esquema 'Sem Sons')")
-        self.chk_sounds.setChecked(True)
-        self.chk_firewall = QCheckBox("Desativar Windows Firewall (apenas redes de show isoladas)")
-        self.chk_firewall.setChecked(False)
-        self.chk_uac = QCheckBox("UAC: elevar sem prompt (administração silenciosa)")
-        self.chk_uac.setChecked(False)
+        self.chk_pwplan_rt = self._mk_toggle("Power Plan tempo real (CPU min 100%, boost agressivo, PCIe/USB)")
+        self.chk_throttling = self._mk_toggle("Desativar Power Throttling do Windows")
+        self.chk_multimedia = self._mk_toggle("Perfil Multimédia (SystemResponsiveness=10, NetworkThrottling máx)")
+        self.chk_netdpc = self._mk_toggle("Otimizar placas de rede (Interrupt Moderation OFF, WoL OFF)")
+        self.chk_wifi_off = self._mk_toggle("Desativar Wi-Fi/Bluetooth (reduz DPC — usa cabo)", False)
+        self.chk_dptf = self._mk_toggle("Desativar Intel DPTF (termal) — elimina ISR do esif_lf.sys")
+        self.chk_atk = self._mk_toggle("Desativar serviços ASUS (ATK/Hotkeys) — reduz ACPI/WDF")
+        self.chk_latency_notes = self._mk_toggle("Mostrar recomendações BIOS/drivers para latência baixa")
+        p8 = self._mk_panel("Latência DPC/ISR",
+                            [self.chk_pwplan_rt, self.chk_throttling, self.chk_multimedia, self.chk_netdpc,
+                             self.chk_wifi_off, self.chk_dptf, self.chk_atk, self.chk_latency_notes])
 
-        for chk in [self.chk_tamper, self.chk_kill_defender, self.chk_smartscreen, self.chk_sac,
-                    self.chk_sechealth, self.chk_vbs, self.chk_sounds, self.chk_firewall, self.chk_uac]:
-            sec_layout.addWidget(chk)
-        sec_group.setLayout(sec_layout)
-        scroll_layout.addWidget(sec_group)
+        p9 = self._build_edid_panel()
+        p10 = self._build_autostart_panel()
 
-        # 8. Latência DPC em Tempo Real
-        lat_group = QGroupBox("8. Latência DPC/ISR em Tempo Real (Áudio & Vídeo)")
-        lat_layout = QVBoxLayout()
-        lat_layout.setSpacing(4)
+        for name, pw in [("Sistema & Kernel", p1), ("Limpeza de Cache", p2), ("Rede & Protocolos", p3),
+                         ("Debloat & Defender", p4), ("GPU & Render", p5), ("Drivers", p6),
+                         ("Segurança & Silêncio", p7), ("Latência DPC/ISR", p8),
+                         ("EDID & Sync", p9), ("Arranque", p10)]:
+            self.manage_menu.addItem(name)
+            self.manage_stack.addWidget(pw)
+        self.manage_menu.currentRowChanged.connect(self.manage_stack.setCurrentIndex)
+        self.manage_menu.setCurrentRow(0)
 
-        self.chk_pwplan_rt = QCheckBox("Otimizar Power Plan p/ Tempo Real (CPU min 100%, boost agressivo, PCIe/USB sem economia)")
-        self.chk_pwplan_rt.setChecked(True)
-        self.chk_throttling = QCheckBox("Desativar Power Throttling do Windows")
-        self.chk_throttling.setChecked(True)
-        self.chk_multimedia = QCheckBox("Perfil Multimédia (SystemResponsiveness=10, NetworkThrottlingIndex=máx)")
-        self.chk_multimedia.setChecked(True)
-        self.chk_netdpc = QCheckBox("Otimizar placas de rede (Interrupt Moderation OFF, Wake-on-LAN OFF)")
-        self.chk_netdpc.setChecked(True)
-        self.chk_wifi_off = QCheckBox("Desativar Wi-Fi/Bluetooth (reduz DPC — use cabo de rede)")
-        self.chk_wifi_off.setChecked(False)
-        self.chk_dptf = QCheckBox("Desativar Intel DPTF (termal) — elimina ISR do esif_lf.sys")
-        self.chk_dptf.setChecked(True)
-        self.chk_atk = QCheckBox("Desativar serviços ASUS (ATK Package/Hotkeys) — reduz ACPI/WDF")
-        self.chk_atk.setChecked(True)
-        self.chk_latency_notes = QCheckBox("Mostrar recomendações BIOS/drivers para latência baixa")
-        self.chk_latency_notes.setChecked(True)
+        self.manage_menu.currentRowChanged.connect(self._on_manage_section)
+        self._section_order = ["Sistema & Kernel", "Limpeza de Cache", "Rede & Protocolos",
+                               "Debloat & Defender", "GPU & Render", "Drivers",
+                               "Segurança & Silêncio", "Latência DPC/ISR", "EDID & Sync", "Arranque"]
+        self._section_checks = {
+            0: ["chk_power", "chk_mpo", "chk_priority", "chk_pagefile", "chk_bsod"],
+            1: ["chk_clean_cache"],
+            2: ["chk_eee"],
+            3: ["chk_uwp", "chk_onedrive", "chk_update_block", "chk_defender"],
+            4: ["chk_gpu_power", "chk_hags", "chk_gamebar"],
+            5: [],
+            6: ["chk_tamper", "chk_kill_defender", "chk_smartscreen", "chk_sac",
+                "chk_sechealth", "chk_vbs", "chk_sounds", "chk_firewall", "chk_uac"],
+            7: ["chk_pwplan_rt", "chk_throttling", "chk_multimedia", "chk_netdpc",
+                "chk_wifi_off", "chk_dptf", "chk_atk", "chk_latency_notes"],
+        }
+        self._all_check_names = [n for lst in self._section_checks.values() for n in lst]
 
-        for chk in [self.chk_pwplan_rt, self.chk_throttling, self.chk_multimedia,
-                    self.chk_netdpc, self.chk_wifi_off, self.chk_dptf, self.chk_atk,
-                    self.chk_latency_notes]:
-            lat_layout.addWidget(chk)
-        lat_group.setLayout(lat_layout)
-        scroll_layout.addWidget(lat_group)
-
+        footer = QWidget()
+        footer.setStyleSheet("QWidget{background:#121212;}")
+        fl = QVBoxLayout(footer)
+        fl.setContentsMargins(20, 10, 20, 14)
+        fl.setSpacing(8)
         self.progress_bar = QProgressBar()
         self.progress_bar.setValue(0)
-        scroll_layout.addWidget(self.progress_bar)
-
+        self.progress_bar.setStyleSheet(
+            "QProgressBar{background:#131518;border:1px solid #2D3139;border-radius:6px;text-align:center;"
+            "color:#FFFFFF;height:20px;}QProgressBar::chunk{background:" + ACC + ";border-radius:5px;}")
+        fl.addWidget(self.progress_bar)
         self.log_box = QTextEdit()
         self.log_box.setReadOnly(True)
-        self.log_box.setMinimumHeight(110)
-        scroll_layout.addWidget(self.log_box)
-
-        actions_layout = QHBoxLayout()
-        actions_layout.setSpacing(10)
-
-        self.btn_guide = QPushButton("📄 Gerar Guia (TXT)")
-        self.btn_guide.clicked.connect(self.generate_field_guide)
-
-        self.btn_latmon = QPushButton("📊 LatencyMon")
-        self.btn_latmon.clicked.connect(self.open_latencymon)
-
-        for btn in [self.btn_guide, self.btn_latmon]:
-            actions_layout.addWidget(btn)
-
-        scroll_layout.addLayout(actions_layout)
-
-        self.btn_run = QPushButton("EXECUTAR BLINDAGEM COMPLETA DO SISTEMA")
-        self.btn_run.setObjectName("btnAction")
+        self.log_box.setFixedHeight(88)
+        self.log_box.setStyleSheet("QTextEdit{background:#131518;border:1px solid #2D3139;border-radius:6px;"
+                                   "color:#8B949E;font-family:Consolas;font-size:12px;padding:8px;}")
+        fl.addWidget(self.log_box)
+        act = QHBoxLayout()
+        act.addStretch(1)
+        self.btn_run = QPushButton("EXECUTAR SECÇÃO")
+        self.btn_run.setStyleSheet("QPushButton{background:" + ACC + ";color:#06343A;font-weight:bold;border:none;"
+                                   "border-radius:6px;padding:12px 20px;}QPushButton:hover{background:#22D3DB;}"
+                                   "QPushButton:disabled{background:#2A2A2A;color:#777777;}")
         self.btn_run.clicked.connect(self.run_optimizations)
-        scroll_layout.addWidget(self.btn_run)
+        act.addWidget(self.btn_run)
+        fl.addLayout(act)
+        right.addWidget(footer)
+        self.manage_menu.currentRowChanged.connect(self._update_run_button)
+        self._update_run_button(self.manage_menu.currentRow())
 
-        scroll.setWidget(scroll_content)
-        main_layout.addWidget(scroll)
-
-        self.optimizer_scroll = scroll
-        self.manage_sections = [
-            ("Sistema & Kernel", sys_group),
-            ("Limpeza de Cache", cache_group),
-            ("Rede & Protocolos", net_group),
-            ("Debloat & Defender", debloat_group),
-            ("GPU & Render", self.gpu_group),
-            ("Drivers", drivers_group),
-            ("Segurança & Silêncio", sec_group),
-            ("Latência DPC/ISR", lat_group),
-        ]
         self.optimizer_page = page
 
-    def go_to_optimizer(self):
-        selected_idx = self.gpu_combo.currentIndex()
-        if selected_idx == 0:
-            self.gpu_mode = "nvidia"
-            self.lbl_suite_title.setText("RESOLUME & PIXERA — NVIDIA STUDIO SUITE")
-            self.lbl_suite_sub.setText("Win 11 Pro for Workstations | NVIDIA RTX A4000 / Quadro")
-            self.chk_gpu_power.setText("Forçar Gerenciamento de Energia para 'Prefer Maximum Performance'")
-        elif selected_idx == 1:
-            self.gpu_mode = "amd"
-            self.lbl_suite_title.setText("RESOLUME & PIXERA — AMD RADEON PRO SUITE")
-            self.lbl_suite_sub.setText("Win 11 Pro for Workstations | AMD Radeon Pro W6800")
-            self.chk_gpu_power.setText("Otimizar Perfil de Desempenho Workstation para AMD Pro")
+    def _update_run_button(self, row):
+        checks = getattr(self, "_section_checks", {}).get(row, [])
+        order = getattr(self, "_section_order", [])
+        if not checks:
+            self.btn_run.setEnabled(False)
+            self.btn_run.setText("USA OS BOTÕES ACIMA")
         else:
-            self.gpu_mode = "gtx1060_laptop"
-            self.lbl_suite_title.setText("RESOLUME & PIXERA — GTX 1060 LAPTOP SUITE")
-            self.lbl_suite_sub.setText("Win 11 Pro for Workstations | NVIDIA GTX 1060 Mobile Portátil")
-            self.chk_gpu_power.setText("Forçar Máximo Desempenho Energético na GTX 1060 Mobile")
-        
+            self.btn_run.setEnabled(True)
+            label = order[row] if 0 <= row < len(order) else "SECÇÃO"
+            self.btn_run.setText("EXECUTAR: " + label.upper().replace("&", "&&"))
+
+    def _build_edid_panel(self):
+        from PySide6.QtWidgets import QAbstractItemView
+        page = QWidget()
+        page.setStyleSheet("QWidget{background:#0E0E0E;color:#E6E6E6;}")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(26, 22, 26, 22)
+        lay.setSpacing(12)
+        h = QLabel("EDID & Sincronização")
+        h.setStyleSheet("color:#FFFFFF;font-size:16px;font-weight:bold;background:transparent;")
+        lay.addWidget(h)
+        sub = QLabel("Exporta, força (override) ou descarrega EDIDs das saídas ligadas. Forçar só tem "
+                     "efeito após reconectar o monitor ou reiniciar. O framelock/sync real fica no "
+                     "painel NVIDIA/AMD.")
+        sub.setWordWrap(True)
+        sub.setStyleSheet("color:#9A9A9A;font-size:12px;background:transparent;")
+        lay.addWidget(sub)
+
+        self.edid_table = QTableWidget(0, 4)
+        self.edid_table.setHorizontalHeaderLabels(["Monitor", "Fabricante", "Resolução pref.", "Estado"])
+        self.edid_table.setStyleSheet(
+            "QTableWidget{background:#131518;border:1px solid #2D3139;border-radius:6px;gridline-color:#23262B;}"
+            "QHeaderView::section{background:#15181C;color:#9FB0C3;border:none;padding:6px;}"
+            "QTableWidget::item{padding:4px;color:#DADADA;}")
+        self.edid_table.horizontalHeader().setStretchLastSection(True)
+        self.edid_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.edid_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.edid_table.verticalHeader().setVisible(False)
+        lay.addWidget(self.edid_table, 1)
+
+        row = QHBoxLayout()
+        buttons = [
+            ("Exportar EDIDs → pasta", self.on_export_edids),
+            ("Fixar EDID atual (Burn)", self.on_burn_edid),
+            ("Forçar EDID de ficheiro…", self.on_load_edid),
+            ("Descarregar TODOS os overrides", self.on_unload_edids),
+            ("Reset aos displays", self.on_reset_displays),
+            ("Atualizar", self.refresh_edid),
+        ]
+        for text, fn in buttons:
+            b = QPushButton(text)
+            b.setStyleSheet(self._mbtn())
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.edid_note = QLabel("")
+        self.edid_note.setWordWrap(True)
+        self.edid_note.setStyleSheet("color:#9A9A9A;font-size:11px;background:transparent;")
+        lay.addWidget(self.edid_note)
+        self._edid_rows = []
+
+        # --- Sincronismo (estado; genlock real requer placa de sync + NVAPI/ADL) ---
+        sync_head = QLabel("Sincronismo (sync / genlock)")
+        sync_head.setStyleSheet("color:#FFFFFF;font-size:14px;font-weight:bold;background:transparent;")
+        lay.addWidget(sync_head)
+        self.sync_lbl = QLabel("Placa de sync: a verificar…")
+        self.sync_lbl.setTextFormat(Qt.RichText)
+        self.sync_lbl.setWordWrap(True)
+        self.sync_lbl.setStyleSheet("color:#DADADA;font-size:12px;background:transparent;")
+        lay.addWidget(self.sync_lbl)
+        srow = QHBoxLayout()
+        srow.addWidget(self._mini("Modo:"))
+        self.sync_mode = QComboBox()
+        self.sync_mode.addItems(["Disabled", "Local", "Framelock", "Genlock"])
+        self.sync_mode.setStyleSheet("QComboBox{background:#1E1E1E;border:1px solid #2C2C2C;"
+                                     "border-radius:6px;padding:4px 10px;color:#CFCFCF;}")
+        srow.addWidget(self.sync_mode)
+        self.sync_restore = self._mk_toggle("Restore on service start", False)
+        srow.addWidget(self.sync_restore)
+        bsync = QPushButton("Aplicar / abrir painel")
+        bsync.setStyleSheet(self._mbtn())
+        bsync.clicked.connect(self.on_apply_sync)
+        srow.addWidget(bsync)
+        srow.addStretch(1)
+        lay.addLayout(srow)
+        self.sync_note = QLabel("O genlock/framelock real precisa de placa de sync (NVIDIA Quadro Sync / "
+                                "AMD S400) e NVAPI/ADL. Por agora mostra o estado e abre o painel do "
+                                "fabricante; a escolha fica guardada como intenção.")
+        self.sync_note.setWordWrap(True)
+        self.sync_note.setStyleSheet("color:#7A7A7A;font-size:11px;background:transparent;")
+        lay.addWidget(self.sync_note)
+        return page
+
+    def _mini(self, t):
+        l = QLabel(t)
+        l.setStyleSheet("color:#9A9A9A;font-size:12px;background:transparent;")
+        return l
+
+    def refresh_edid(self):
+        from reso_hub import edid
+        try:
+            rows = edid.read_display_edids(connected_only=True)
+        except Exception as e:
+            self.edid_note.setText(f"Falha a ler EDIDs: {e}")
+            return
+        self._edid_rows = rows
+        self.edid_table.setRowCount(len(rows))
+        for r, d in enumerate(rows):
+            estado = "EDID forçado" if d.get("override") else "Monitor ligado"
+            vals = [d.get("monitor", ""), d.get("manufacturer", "?"),
+                    f"{d.get('width', '?')}x{d.get('height', '?')}", estado]
+            for c, v in enumerate(vals):
+                self.edid_table.setItem(r, c, QTableWidgetItem(str(v)))
+        self.edid_note.setText(f"{len(rows)} saída(s) ligada(s). Exportar/Burn é seguro; forçar/descarregar/"
+                               "reset precisa de administrador e de reinício para aplicar.")
+        try:
+            syncs = edid.read_sync_devices()
+        except Exception:
+            syncs = []
+        if syncs:
+            self.sync_lbl.setText("Placa de sync: <b>" +
+                                  ", ".join(s["kind"] for s in syncs) + "</b> detetada.")
+        else:
+            self.sync_lbl.setText("Placa de sync: <b>não detetada</b> (sem Quadro Sync / AMD S400). "
+                                  "Genlock indisponível nesta máquina.")
+
+    def on_export_edids(self):
+        from reso_hub import edid
+        if not self._edid_rows:
+            self.refresh_edid()
+        folder = QFileDialog.getExistingDirectory(self, "Pasta para exportar os EDIDs")
+        if not folder:
+            return
+        n = 0
+        for d in self._edid_rows:
+            name = f"{d.get('manufacturer', 'EDID')}_{d.get('monitor', '')}.bin"
+            ok, _ = edid.export_edid(d["edid_hex"], os.path.join(folder, name))
+            if ok:
+                n += 1
+        self.edid_note.setText(f"Exportados {n} EDID(s) para {folder}")
+
+    def on_unload_edids(self):
+        from reso_hub import edid
+        if not is_admin():
+            self.edid_note.setText("Requer administrador. Abre o Hub como administrador.")
+            return
+        reply = QMessageBox.question(self, "Descarregar overrides",
+                                     "Remove TODOS os overrides de EDID (volta ao EDID nativo dos "
+                                     "monitores). Continuar?")
+        if reply != QMessageBox.Yes:
+            return
+        removed, _ = edid.unload_all_overrides()
+        self.edid_note.setText(f"{removed} override(s) removido(s). Reconecta o monitor ou reinicia "
+                               "para aplicar.")
+        self.refresh_edid()
+
+    def on_load_edid(self):
+        from reso_hub import edid
+        if not is_admin():
+            self.edid_note.setText("Requer administrador. Abre o Hub como administrador.")
+            return
+        row = self.edid_table.currentRow()
+        if row < 0 or row >= len(self._edid_rows):
+            self.edid_note.setText("Seleciona primeiro a saída na tabela.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Ficheiro EDID", "",
+                                              "EDID (*.bin *.dat *.edid);;Todos (*.*)")
+        if not path:
+            return
+        reply = QMessageBox.warning(self, "Forçar EDID",
+                                    "Forçar um EDID errado pode deixar a saída sem imagem. Em caso de "
+                                    "problema usa 'Descarregar TODOS os overrides'. Continuar?",
+                                    QMessageBox.Yes | QMessageBox.No)
+        if reply != QMessageBox.Yes:
+            return
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError as e:
+            self.edid_note.setText(f"Falha a ler o ficheiro: {e}")
+            return
+        ok, msg = edid.load_override(self._edid_rows[row]["params_key"], data)
+        self.edid_note.setText(msg)
+        self.refresh_edid()
+
+    def on_open_gpu_panel(self):
+        for exe in ("nvcplui.exe", "RadeonSoftware.exe", "cnext.exe"):
+            p = shutil.which(exe)
+            if p:
+                try:
+                    subprocess.Popen([p])
+                    self.edid_note.setText("A abrir " + exe)
+                    return
+                except OSError:
+                    pass
+        try:
+            subprocess.Popen(["control", "desk.cpl"])
+            self.edid_note.setText("Painel NVIDIA/AMD não encontrado — abri as definições de ecrã do Windows.")
+        except OSError:
+            self.edid_note.setText("Abre o painel NVIDIA/AMD pelo menu de contexto do ambiente de trabalho.")
+
+    def on_burn_edid(self):
+        from reso_hub import edid
+        if not is_admin():
+            self.edid_note.setText("Requer administrador. Abre o Hub como administrador.")
+            return
+        row = self.edid_table.currentRow()
+        if row < 0 or row >= len(self._edid_rows):
+            self.edid_note.setText("Seleciona primeiro a saída na tabela.")
+            return
+        d = self._edid_rows[row]
+        ok, msg = edid.load_override(d["params_key"], edid.from_hex(d["edid_hex"]))
+        self.edid_note.setText(("Burn (EDID atual fixado): " + msg) if ok else ("Falha: " + msg))
+        self.refresh_edid()
+
+    def on_reset_displays(self):
+        from reso_hub import edid
+        if not is_admin():
+            self.edid_note.setText("Requer administrador. Abre o Hub como administrador.")
+            return
+        reply = QMessageBox.question(self, "Reset aos displays",
+                                     "Limpa o layout de displays no registo do Windows. O Windows "
+                                     "reconstrói os monitores no próximo reinício. Usar quando há ecrãs "
+                                     "em falta ou presos. Continuar?")
+        if reply != QMessageBox.Yes:
+            return
+        ok, msg = edid.reset_display_config()
+        self.edid_note.setText(msg if ok else ("Falha: " + msg))
+
+    def on_apply_sync(self):
+        import socket
+        from reso_hub import platform_info
+        mode = self.sync_mode.currentText()
+        restore = self.sync_restore.isChecked()
+        try:
+            platform_info.save_checklist("sync_" + socket.gethostname(),
+                                         {"mode": mode, "restore": restore})
+        except Exception:
+            pass
+        self.on_open_gpu_panel()
+        self.sync_note.setText(f"Intenção guardada: modo {mode}, restore={'on' if restore else 'off'}. "
+                               "Abri o painel do fabricante para aplicar o sync — sem placa de sync o "
+                               "genlock não fica ativo.")
+
+    def _on_manage_section(self, i):
+        if i == 8:
+            self.refresh_edid()
+        elif i == 9:
+            self.refresh_autostart()
+
+    def _build_autostart_panel(self):
+        from PySide6.QtWidgets import QAbstractItemView
+        page = QWidget()
+        page.setStyleSheet("QWidget{background:#0E0E0E;color:#E6E6E6;}")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(26, 22, 26, 22)
+        lay.setSpacing(12)
+        h = QLabel("Arranque (auto-lançar no login)")
+        h.setStyleSheet("color:#FFFFFF;font-size:16px;font-weight:bold;background:transparent;")
+        lay.addWidget(h)
+        sub = QLabel("Cria tarefas de arranque (Agendador do Windows) para lançar o Resolume e afins no "
+                     "login, com atraso opcional (deixa os drivers assentar) e como administrador.")
+        sub.setWordWrap(True)
+        sub.setStyleSheet("color:#9A9A9A;font-size:12px;background:transparent;")
+        lay.addWidget(sub)
+        self.auto_table = QTableWidget(0, 4)
+        self.auto_table.setHorizontalHeaderLabels(["Nome", "Estado", "Próximo", "Tarefa"])
+        self.auto_table.setStyleSheet(
+            "QTableWidget{background:#131518;border:1px solid #2D3139;border-radius:6px;gridline-color:#23262B;}"
+            "QHeaderView::section{background:#15181C;color:#9FB0C3;border:none;padding:6px;}"
+            "QTableWidget::item{padding:4px;color:#DADADA;}")
+        self.auto_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.auto_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.auto_table.verticalHeader().setVisible(False)
+        lay.addWidget(self.auto_table, 1)
+
+        form = QHBoxLayout()
+        self.auto_name = QLineEdit()
+        self.auto_name.setPlaceholderText("Nome")
+        self.auto_name.setFixedWidth(130)
+        self.auto_cmd = QLineEdit()
+        self.auto_cmd.setPlaceholderText("Caminho do executável")
+        self.auto_args = QLineEdit()
+        self.auto_args.setPlaceholderText("Argumentos")
+        self.auto_delay = QLineEdit("30")
+        self.auto_delay.setFixedWidth(56)
+        for e in (self.auto_name, self.auto_cmd, self.auto_args, self.auto_delay):
+            e.setStyleSheet("QLineEdit{background:#1E1E1E;border:1px solid #2C2C2C;border-radius:6px;"
+                            "padding:6px 10px;color:#CFCFCF;}")
+        browse = QPushButton("…")
+        browse.setFixedWidth(34)
+        browse.setStyleSheet(self._mbtn())
+        browse.clicked.connect(self._pick_autostart_exe)
+        self.auto_admin = self._mk_toggle("Admin", True)
+        form.addWidget(self.auto_name)
+        form.addWidget(self.auto_cmd, 1)
+        form.addWidget(browse)
+        form.addWidget(self.auto_args, 1)
+        form.addWidget(self._mini("Delay s:"))
+        form.addWidget(self.auto_delay)
+        form.addWidget(self.auto_admin)
+        lay.addLayout(form)
+
+        row = QHBoxLayout()
+        for text, fn in [("Adicionar", self.on_autostart_add),
+                         ("Remover selecionada", self.on_autostart_remove),
+                         ("Correr agora", self.on_autostart_run),
+                         ("Ativar/Desativar", self.on_autostart_toggle),
+                         ("Atualizar", self.refresh_autostart)]:
+            b = QPushButton(text)
+            b.setStyleSheet(self._mbtn())
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.auto_note = QLabel("")
+        self.auto_note.setWordWrap(True)
+        self.auto_note.setStyleSheet("color:#9A9A9A;font-size:11px;background:transparent;")
+        lay.addWidget(self.auto_note)
+        self._auto_rows = []
+        return page
+
+    def _pick_autostart_exe(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Executável", "", "Programas (*.exe);;Todos (*.*)")
+        if path:
+            self.auto_cmd.setText(path)
+            if not self.auto_name.text():
+                self.auto_name.setText(os.path.splitext(os.path.basename(path))[0])
+
+    def refresh_autostart(self):
+        from reso_hub import autostart
+        self._auto_rows = autostart.list_tasks()
+        self.auto_table.setRowCount(len(self._auto_rows))
+        for r, t in enumerate(self._auto_rows):
+            for c, v in enumerate([t["name"], t.get("status", ""), t.get("next_run", ""), t["full_tn"]]):
+                self.auto_table.setItem(r, c, QTableWidgetItem(str(v)))
+        self.auto_note.setText(f"{len(self._auto_rows)} entrada(s) de arranque geridas pelo Hub.")
+
+    def _auto_selected(self):
+        r = self.auto_table.currentRow()
+        return self._auto_rows[r] if 0 <= r < len(self._auto_rows) else None
+
+    def on_autostart_add(self):
+        from reso_hub import autostart
+        if not is_admin():
+            self.auto_note.setText("Requer administrador. Abre o Hub como administrador.")
+            return
+        name = "".join(ch for ch in self.auto_name.text().strip() if ch.isalnum() or ch in "_-")
+        cmd = self.auto_cmd.text().strip()
+        if not name or not cmd:
+            self.auto_note.setText("Preenche nome e caminho do executável.")
+            return
+        try:
+            delay = int(self.auto_delay.text())
+        except ValueError:
+            delay = 0
+        ok, msg = autostart.create_task(name, cmd, self.auto_args.text().strip(), delay,
+                                        self.auto_admin.isChecked())
+        self.auto_note.setText(("Adicionada: " + name) if ok else ("Falha: " + msg))
+        self.refresh_autostart()
+
+    def on_autostart_remove(self):
+        from reso_hub import autostart
+        t = self._auto_selected()
+        if not t:
+            self.auto_note.setText("Seleciona uma entrada na tabela.")
+            return
+        if not is_admin():
+            self.auto_note.setText("Requer administrador.")
+            return
+        ok, msg = autostart.delete_task(t["full_tn"])
+        self.auto_note.setText(("Removida: " + t["name"]) if ok else ("Falha: " + msg))
+        self.refresh_autostart()
+
+    def on_autostart_run(self):
+        from reso_hub import autostart
+        t = self._auto_selected()
+        if not t:
+            self.auto_note.setText("Seleciona uma entrada na tabela.")
+            return
+        ok, msg = autostart.run_task(t["full_tn"])
+        self.auto_note.setText(("A correr: " + t["name"]) if ok else ("Falha: " + msg))
+
+    def on_autostart_toggle(self):
+        from reso_hub import autostart
+        t = self._auto_selected()
+        if not t:
+            self.auto_note.setText("Seleciona uma entrada na tabela.")
+            return
+        if not is_admin():
+            self.auto_note.setText("Requer administrador.")
+            return
+        enable = str(t.get("status", "")).lower() in ("disabled", "desativado")
+        ok, msg = autostart.set_enabled(t["full_tn"], enable)
+        self.auto_note.setText(msg if ok else ("Falha: " + msg))
+        self.refresh_autostart()
+
+    def go_to_optimizer(self):
         self.resize(1180, 820)
-        self.hub_page.tabs.buttons()[0].setChecked(True)
-        self.hub_page.stack.setCurrentIndex(0)
         self.stacked_widget.setCurrentIndex(1)
 
     def go_back_home(self):
@@ -617,23 +936,6 @@ class MasterStudioOptimizer(QMainWindow):
             QMessageBox.information(self, "Sucesso", f"O arquivo 'README_Guia_Campo.txt' foi criado:\n{file_path}")
         except Exception as e:
             QMessageBox.critical(self, "Erro", f"Erro ao criar guia: {str(e)}")
-
-    def open_latencymon(self):
-        possible_paths = [
-            r"C:\Program Files\Resplendence\LatencyMon\latencymon.exe",
-            r"C:\Program Files (x86)\Resplendence\LatencyMon\latencymon.exe"
-        ]
-        launched = False
-        for path in possible_paths:
-            if os.path.exists(path):
-                subprocess.Popen([path])
-                self.log(f"🚀 LatencyMon aberto: {path}", self.progress_bar.value())
-                launched = True
-                break
-        if not launched:
-            webbrowser.open("https://resplendence.com/latencymon")
-            self.log("⚠️ LatencyMon não encontrado. A abrir site oficial...", self.progress_bar.value())
-            QMessageBox.information(self, "LatencyMon", "O LatencyMon não está instalado.\nAbrimos o site oficial para download.")
 
     def _apply_reg_batch(self, log_cb, entries, ok_msg, reboot_note=None):
         failures = 0
@@ -790,7 +1092,7 @@ class MasterStudioOptimizer(QMainWindow):
     def run_single_action(self, name, cmd):
         startupinfo = None
         creationflags = 0
-        if os.name == 'win32':
+        if os.name == 'nt':
             startupinfo = subprocess.STARTUPINFO()
             startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             startupinfo.wShowWindow = subprocess.SW_HIDE
@@ -880,6 +1182,13 @@ class MasterStudioOptimizer(QMainWindow):
 
     def run_optimizations(self):
         tasks = []
+        allowed = set(self._section_checks.get(self.manage_menu.currentRow(), []))
+        _saved = {}
+        for _n in self._all_check_names:
+            _cb = getattr(self, _n)
+            _saved[_n] = _cb.isChecked()
+            if _n not in allowed:
+                _cb.setChecked(False)
         if self.chk_tamper.isChecked():
             tasks.append(("Desativar Proteção Tamper", self.task_tamper))
         if self.chk_power.isChecked():
@@ -1098,15 +1407,19 @@ class MasterStudioOptimizer(QMainWindow):
         if self.chk_latency_notes.isChecked():
             tasks.append(("Recomendações de Latência (BIOS/Drivers)", self.task_latency_notes))
 
-        tasks.append(("Criar Atalho na Área de Trabalho", lambda log_cb: self.create_desktop_shortcut()))
+        for _n, _v in _saved.items():
+            getattr(self, _n).setChecked(_v)
 
         if not tasks:
-            QMessageBox.warning(self, "Aviso", "Nenhuma opção selecionada!")
+            QMessageBox.warning(self, "Aviso", "Nenhuma opção selecionada nesta secção!")
             return
 
         self.btn_run.setEnabled(False)
+        self.btn_drv_backup.setEnabled(False)
+        self.btn_drv_restore.setEnabled(False)
         self.progress_bar.setValue(0)
-        self.log("--- INICIANDO BLINDAGEM DO WORKSTATION ---", 0)
+        _sec = self._section_order[self.manage_menu.currentRow()]
+        self.log(f"--- A EXECUTAR: {_sec} ---", 0)
 
         self.thread = WorkerThread(tasks)
         self.thread.log_signal.connect(self.log)

@@ -33,6 +33,24 @@ def cpu_has_igpu(name):
     return False
 
 
+def read_high_contrast():
+    """True se o tema de alto contraste esta ligado (limita o Resolume a 30 FPS)."""
+    try:
+        import ctypes
+
+        class _HC(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint32),
+                        ("dwFlags", ctypes.c_uint32),
+                        ("lpszDefaultScheme", ctypes.c_void_p)]
+        hc = _HC()
+        hc.cbSize = ctypes.sizeof(_HC)
+        if not ctypes.windll.user32.SystemParametersInfoW(0x0042, hc.cbSize, ctypes.byref(hc), 0):
+            return None
+        return bool(hc.dwFlags & 0x00000001)  # HCF_HIGHCONTRASTON
+    except Exception:
+        return None
+
+
 def read_bios():
     """BIOS + motherboard via WMI."""
     try:
