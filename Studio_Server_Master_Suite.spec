@@ -27,7 +27,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='Resolume_HUB_Pro_v1.0.2',
+    name='Resolume_HUB_Pro_v1.0.3',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

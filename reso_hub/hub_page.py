@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QWidget, QHBoxLayout, QVBoxLayout, QLabel,
                                QFileDialog)
 
 from . import (actions, gpu, network, platform_info, resolume, sysinfo,
-               readiness, reso_prefs, content_check)
+               readiness, reso_prefs, content_check, agent)
 from PySide6.QtGui import QColor
 from .gauge import RingGauge, CoreBars, ACCENT
 from .widgets import ReaderThread, ToggleSwitch
@@ -115,6 +115,9 @@ class HubPage(QWidget):
         root.addWidget(rightw, 1)
 
         self._content_problem = None
+        self._all_gpus = []
+        self._vram_total = None
+        self._show_mode = False
         self.stack.addWidget(self._build_dashboard())
         self.stack.addWidget(self._build_readiness())
         self.stack.addWidget(self._build_simple_card_page("displays"))
@@ -122,6 +125,7 @@ class HubPage(QWidget):
         self.stack.addWidget(self._build_simple_card_page("resolume"))
         self.stack.addWidget(self._build_content())
         self.stack.addWidget(self._build_platform())
+        self.stack.addWidget(self._build_remote())
         self.stack.addWidget(manage_widget)
 
         self.tabs.buttons()[0].setChecked(True)
@@ -132,6 +136,7 @@ class HubPage(QWidget):
         self._timer.timeout.connect(self._tick)
         self._timer.start()
 
+        self.refresh_gpu_static()
         self.refresh_perf()
         self.refresh_net()
         self.refresh_displays()
@@ -187,8 +192,15 @@ class HubPage(QWidget):
         allsrv.setStyleSheet(f"color:{MUTED};font-size:12px;background:transparent;")
         lay.addWidget(allsrv)
 
+        self.show_toggle = ToggleSwitch("Modo Show (polling lento)")
+        self.show_toggle.stateChanged.connect(self._toggle_show_mode)
+        lay.addWidget(self.show_toggle)
+        self.show_badge = QLabel("")
+        self.show_badge.setStyleSheet("color:#E0A93B;font-size:11px;font-weight:bold;background:transparent;")
+        lay.addWidget(self.show_badge)
+
         lay.addStretch(1)
-        ver = QLabel("Resolume HUB Pro  v1.0.2")
+        ver = QLabel("Resolume HUB Pro  v1.0.3")
         ver.setStyleSheet("color:#5A5A5A;font-size:11px;background:transparent;")
         lay.addWidget(ver)
         return bar
@@ -203,7 +215,7 @@ class HubPage(QWidget):
         self.tabs = QButtonGroup(self)
         self.tabs.setExclusive(True)
         for i, nm in enumerate(["Dashboard", "Check Server", "Displays", "Network",
-                                "Resolume", "Conteúdos", "Plataforma", "Manage"]):
+                                "Resolume", "Conteúdos", "Plataforma", "Remote", "Manage"]):
             b = QPushButton(nm)
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
@@ -218,10 +230,15 @@ class HubPage(QWidget):
         self.tabs.idClicked.connect(self._on_tab)
         return bar
 
+    def _toggle_show_mode(self):
+        self._show_mode = self.show_toggle.isChecked()
+        self._timer.setInterval(10000 if self._show_mode else 2000)
+        self.show_badge.setText("● MODO SHOW — polling 10s" if self._show_mode else "")
+
     def _on_tab(self, idx):
         self.stack.setCurrentIndex(idx)
         if idx == 0:
-            self.refresh_perf(); self.refresh_net(); self.refresh_drives()
+            self.refresh_gpu_static(); self.refresh_perf(); self.refresh_net(); self.refresh_drives()
         elif idx == 1:
             self.refresh_readiness()
         elif idx == 2:
@@ -480,14 +497,32 @@ class HubPage(QWidget):
         self._threads.append(t)
         t.start()
 
+    def refresh_gpu_static(self):
+        self._run(lambda: (gpu.read_all_gpus(), gpu.read_vram_total_mb()), self._set_gpu_static)
+
+    def _set_gpu_static(self, data):
+        self._all_gpus, self._vram_total = data
+
     def refresh_perf(self):
+        if self._show_mode:
+            self._run(lambda: (sysinfo.read_cpu(), sysinfo.read_ram()), self._show_perf_light)
+            return
         self._run(lambda: (sysinfo.read_cpu(), sysinfo.read_ram(), gpu.read_gpus_full(),
-                           gpu.read_displays(), gpu.read_all_gpus(), gpu.read_gpu_usage_counters(),
-                           gpu.read_adapter_memory(), gpu.read_vram_total_mb()),
+                           gpu.read_displays(), gpu.read_gpu_usage_counters(),
+                           gpu.read_adapter_memory()),
                   self._show_perf)
 
+    def _show_perf_light(self, data):
+        cpu, ram = data
+        self.lbl_cpu_name.setText(cpu.name)
+        self.g_cpu_usage.set_value(cpu.usage_pct)
+        self.cpu_cores.set_values(cpu.cores)
+        self.g_ram.set_value(ram.usage_pct, f"{int(ram.usage_pct)}%")
+
     def _show_perf(self, data):
-        cpu, ram, gpus_full, displays, all_gpus, usage, adapter_mem, vram_total = data
+        cpu, ram, gpus_full, displays, usage, adapter_mem = data
+        all_gpus = self._all_gpus
+        vram_total = self._vram_total
         self._populate_gpu_info(all_gpus, displays, cpu.name, usage)
         self.lbl_cpu_name.setText(cpu.name)
         self.g_cpu_usage.set_value(cpu.usage_pct)
@@ -1016,6 +1051,134 @@ class HubPage(QWidget):
     def on_ndi_loopback(self):
         res = actions.create_ndi_loopback()
         self.net_cap_lbl.setText(res.message)
+
+    # ---------- Remote: agente + vista remota ----------
+    def _build_remote(self):
+        self._agent = agent.StatsAgent()
+        self._remote_timer = QTimer(self)
+        self._remote_timer.setInterval(3000)
+        self._remote_timer.timeout.connect(self._poll_remote)
+        _in = ("QLineEdit{background:#1E1E1E;border:1px solid #2C2C2C;border-radius:6px;"
+               "padding:6px 10px;color:#CFCFCF;}")
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea{border:none;background:transparent;}")
+        host = QWidget()
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setSpacing(16)
+
+        a_card, al, _, _ = _card("Agente de stats (servir esta máquina)")
+        self.agent_lbl = QLabel("Expõe CPU/RAM/GPU em /stats para monitorizar de outra máquina ou de um "
+                                "browser, sem GUI pesada neste servidor. Usar só em rede de show isolada "
+                                "(sem autenticação).")
+        self.agent_lbl.setWordWrap(True)
+        self.agent_lbl.setStyleSheet(f"color:{MUTED};font-size:12px;background:transparent;")
+        al.addWidget(self.agent_lbl)
+        arow = QHBoxLayout()
+        plbl = QLabel("Porta:")
+        plbl.setStyleSheet(f"color:{MUTED};font-size:12px;background:transparent;")
+        arow.addWidget(plbl)
+        self.agent_port = QLineEdit(str(agent.DEFAULT_PORT))
+        self.agent_port.setFixedWidth(80)
+        self.agent_port.setStyleSheet(_in)
+        arow.addWidget(self.agent_port)
+        self.agent_toggle = ToggleSwitch("Servir stats")
+        self.agent_toggle.stateChanged.connect(self.on_toggle_agent)
+        arow.addWidget(self.agent_toggle)
+        arow.addStretch(1)
+        al.addLayout(arow)
+        self.agent_status = QLabel("")
+        self.agent_status.setStyleSheet("color:#3FB950;font-size:12px;background:transparent;")
+        al.addWidget(self.agent_status)
+        lay.addWidget(a_card)
+
+        r_card, rl, _, _ = _card("Ver servidor remoto")
+        rrow = QHBoxLayout()
+        self.remote_host = QLineEdit()
+        self.remote_host.setPlaceholderText("IP do servidor (ex. 10.10.100.10)")
+        self.remote_host.setStyleSheet(_in)
+        self.remote_port = QLineEdit(str(agent.DEFAULT_PORT))
+        self.remote_port.setFixedWidth(80)
+        self.remote_port.setStyleSheet(_in)
+        self.remote_btn = QPushButton("Ligar")
+        self.remote_btn.setStyleSheet(_btn_css(primary=True))
+        self.remote_btn.clicked.connect(self.on_remote_connect)
+        rrow.addWidget(self.remote_host, 1)
+        rrow.addWidget(self.remote_port)
+        rrow.addWidget(self.remote_btn)
+        rl.addLayout(rrow)
+        self.remote_out = QLabel("—")
+        self.remote_out.setTextFormat(Qt.RichText)
+        self.remote_out.setWordWrap(True)
+        self.remote_out.setStyleSheet("color:#DADADA;font-size:13px;background:transparent;")
+        rl.addWidget(self.remote_out)
+        lay.addWidget(r_card)
+        lay.addStretch(1)
+        scroll.setWidget(host)
+        return scroll
+
+    def on_toggle_agent(self):
+        if self.agent_toggle.isChecked():
+            try:
+                p = int(self.agent_port.text())
+            except ValueError:
+                p = agent.DEFAULT_PORT
+            self._agent.port = p
+            ok = self._agent.start()
+            if ok:
+                self.agent_status.setStyleSheet("color:#3FB950;font-size:12px;background:transparent;")
+                self.agent_status.setText(f"● A servir em http://0.0.0.0:{p}/stats")
+            else:
+                self.agent_status.setStyleSheet("color:#E24B4A;font-size:12px;background:transparent;")
+                self.agent_status.setText("Falha a abrir a porta (já em uso?).")
+                self.agent_toggle.setChecked(False)
+        else:
+            self._agent.stop()
+            self.agent_status.setStyleSheet(f"color:{MUTED};font-size:12px;background:transparent;")
+            self.agent_status.setText("Parado.")
+
+    def on_remote_connect(self):
+        if not self.remote_host.text().strip():
+            self.remote_out.setText("Indica o IP do servidor.")
+            return
+        if self.remote_btn.text() == "Ligar":
+            self.remote_btn.setText("Desligar")
+            self._poll_remote()
+            self._remote_timer.start()
+        else:
+            self.remote_btn.setText("Ligar")
+            self._remote_timer.stop()
+
+    def _poll_remote(self):
+        host = self.remote_host.text().strip()
+        try:
+            port = int(self.remote_port.text())
+        except ValueError:
+            port = agent.DEFAULT_PORT
+        self._run(lambda: agent.fetch_stats(host, port), self._show_remote)
+
+    def _show_remote(self, d):
+        if not d:
+            self.remote_out.setText("<span style='color:#E24B4A'>Sem resposta do servidor.</span>")
+            return
+        cpu = d.get("cpu", {})
+        ram = d.get("ram", {})
+        g = d.get("gpu", {})
+
+        def pct(v):
+            return "—" if v is None else f"{int(v)}%"
+
+        txt = f"<b>{d.get('host', '?')}</b><br>CPU {pct(cpu.get('usage'))}"
+        if cpu.get("temp") is not None:
+            txt += f" · {int(cpu['temp'])}°C"
+        txt += f"<br>RAM {pct(ram.get('usage'))} de {ram.get('total_gib', '?')} GiB"
+        txt += f"<br>GPU {g.get('name', '')} — uso {pct(g.get('usage'))}"
+        if g.get("mem") is not None:
+            txt += f" · mem {pct(g.get('mem'))}"
+        if g.get("temp") is not None:
+            txt += f" · {int(g['temp'])}°C"
+        self.remote_out.setText(txt)
 
     def _put(self, table, r, c, text):
         table.setItem(r, c, QTableWidgetItem(str(text)))
