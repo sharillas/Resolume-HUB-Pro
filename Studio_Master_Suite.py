@@ -594,6 +594,58 @@ class MasterStudioOptimizer(QMainWindow):
         self.sync_note.setWordWrap(True)
         self.sync_note.setStyleSheet("color:#7A7A7A;font-size:11px;background:transparent;")
         lay.addWidget(self.sync_note)
+
+        # --- Gerador de Golden EDID (CVT-RB) ---
+        self._golden_edid = None
+        gen_head = QLabel("Gerador de Golden EDID (CVT-RB)")
+        gen_head.setStyleSheet("color:#FFFFFF;font-size:14px;font-weight:bold;background:transparent;")
+        lay.addWidget(gen_head)
+        _inp = ("QLineEdit{background:#1E1E1E;border:1px solid #2C2C2C;border-radius:6px;"
+                "padding:4px 8px;color:#DADADA;}")
+        self.ge_h = QLineEdit("2304"); self.ge_v = QLineEdit("1152"); self.ge_r = QLineEdit("50")
+        self.ge_name = QLineEdit("NGT-LED"); self.ge_mfg = QLineEdit("NGT")
+        grow = QHBoxLayout()
+        for lbl, w, wid in [("H:", self.ge_h, 64), ("V:", self.ge_v, 64), ("Hz:", self.ge_r, 48),
+                            ("Nome:", self.ge_name, 120), ("ID:", self.ge_mfg, 56)]:
+            grow.addWidget(self._mini(lbl))
+            w.setFixedWidth(wid); w.setStyleSheet(_inp); grow.addWidget(w)
+        self.ge_cta = self._mk_toggle("Extensão CTA-861", True)
+        grow.addWidget(self.ge_cta)
+        grow.addStretch(1)
+        lay.addLayout(grow)
+        grow2 = QHBoxLayout()
+        bgen = QPushButton("Gerar + guardar .bin"); bgen.setStyleSheet(self._mbtn())
+        bgen.clicked.connect(self.on_generate_edid)
+        bapply = QPushButton("Aplicar Golden a TODAS as saídas"); bapply.setStyleSheet(self._mbtn())
+        bapply.clicked.connect(self.on_apply_golden)
+        grow2.addWidget(bgen); grow2.addWidget(bapply); grow2.addStretch(1)
+        lay.addLayout(grow2)
+        self.ge_note = QLabel("")
+        self.ge_note.setWordWrap(True)
+        self.ge_note.setStyleSheet("color:#9A9A9A;font-size:11px;background:transparent;")
+        lay.addWidget(self.ge_note)
+
+        info = QLabel(
+            "<b>Como funciona a sincronização de saídas</b><br>"
+            "<b>1 &middot; Dentro da MESMA GPU (dá por software):</b> para várias saídas baterem certo "
+            "têm de usar <b>exatamente o mesmo timing de vídeo</b> (mesma resolução, refresh e pixel "
+            "clock). O <b>mesmo EDID</b> é a forma fiável de garantir esse timing igual — sobretudo com "
+            "processadores de LED, que mandam EDIDs diferentes entre portas. Para ficar numa superfície "
+            "única e coerente, ativa o <b>NVIDIA Mosaic</b> (placas Pro/RTX PRO) ou o <b>AMD Eyefinity</b>. "
+            "Ex.: numa RTX PRO com 3 saídas → mesmo EDID + mesmo timing + Mosaic = as 3 coerentes, sem "
+            "placa de sync.<br>"
+            "<b>2 &middot; Entre GPUs ou servidores (só hardware):</b> framelock por daisy-chain exige "
+            "<b>Quadro Sync</b> (NVIDIA) ou <b>AMD S400</b>. O painel controla, a placa faz o trabalho.<br>"
+            "<b>3 &middot; Travado a referência externa / genlock (só hardware):</b> house sync / tri-level "
+            "pela entrada BNC da sync card. Nenhum software trava o pixel clock a um sinal externo.<br>"
+            "<i>Nota:</i> o \u201cG-Sync\u201d de gaming (refresh variável) n&atilde;o tem a ver com isto \u2014 "
+            "o que interessa aqui &eacute; o framelock/genlock profissional.")
+        info.setTextFormat(Qt.RichText)
+        info.setWordWrap(True)
+        info.setStyleSheet(
+            "QLabel{color:#C4CEDA;font-size:11px;background:#121922;border:1px solid #243244;"
+            "border-radius:6px;padding:10px 12px;}")
+        lay.addWidget(info)
         return page
 
     def _mini(self, t):
@@ -731,6 +783,66 @@ class MasterStudioOptimizer(QMainWindow):
             return
         ok, msg = edid.reset_display_config()
         self.edid_note.setText(msg if ok else ("Falha: " + msg))
+
+    def on_generate_edid(self):
+        from reso_hub import edid, edid_gen
+        try:
+            h = int(self.ge_h.text()); v = int(self.ge_v.text()); r = int(self.ge_r.text())
+        except ValueError:
+            self.ge_note.setText("H, V e Hz têm de ser números inteiros."); return
+        try:
+            data = edid_gen.build_edid(h, v, r, name=(self.ge_name.text().strip() or "LED"),
+                                       mfg=(self.ge_mfg.text().strip() or "NGT"),
+                                       with_cta=self.ge_cta.isChecked())
+        except ValueError as e:
+            self.ge_note.setText(f"Erro: {e}"); return
+        info = edid.parse_edid(data)
+        if info.get("width") != h or info.get("height") != v:
+            self.ge_note.setText("Validação falhou (round-trip). Não apliquei nada."); return
+        self._golden_edid = data
+        t = edid_gen.cvt_rb_v1(h, v, r)
+        path, _ = QFileDialog.getSaveFileName(self, "Guardar Golden EDID",
+                                              f"golden_{h}x{v}_{r}.bin", "EDID (*.bin)")
+        if path:
+            try:
+                with open(path, "wb") as f:
+                    f.write(data)
+                saved = f" Guardado em {path}."
+            except OSError as e:
+                saved = f" (falha a guardar ficheiro: {e})"
+        else:
+            saved = " (não guardado em ficheiro; fica em memória para aplicar)."
+        mhz = t["pixel_clock_hz"] / 1_000_000
+        self.ge_note.setText(
+            f"EDID {h}x{v}@{r} gerado e validado. Pixel clock {mhz:.2f} MHz, Htotal {t['h_total']}, "
+            f"Vtotal {t['v_total']}, Hfront {t['h_front']}/Hsync {t['h_sync']}, Vfront {t['v_front']}/"
+            f"Vsync {t['v_sync']}, blanking H {t['h_blank']} / V {t['v_blank']}. O .bin carrega-se na "
+            f"GPU (override). O Barco Encore3 e o NovaLCT NÃO importam .bin — replica este mesmo timing "
+            f"nos settings deles (no Encore3, ao editar o destino/EDID no Event Master Toolset)." + saved)
+
+    def on_apply_golden(self):
+        from reso_hub import edid
+        if self._golden_edid is None:
+            self.ge_note.setText("Gera primeiro o EDID."); return
+        if not is_admin():
+            self.ge_note.setText("Requer administrador. Abre o Hub como administrador."); return
+        if not self._edid_rows:
+            self.refresh_edid()
+        reply = QMessageBox.warning(
+            self, "Aplicar Golden EDID",
+            f"Vai forçar o EDID gerado em {len(self._edid_rows)} saída(s). Um EDID errado pode deixar "
+            "saídas sem imagem; usa 'Descarregar TODOS os overrides' para reverter. Só pega após "
+            "reconectar/reiniciar. Continuar?", QMessageBox.Yes | QMessageBox.No)
+        if reply != QMessageBox.Yes:
+            return
+        n = 0
+        for d in self._edid_rows:
+            ok, _ = edid.load_override(d["params_key"], self._golden_edid)
+            if ok:
+                n += 1
+        self.ge_note.setText(f"Golden EDID aplicado a {n}/{len(self._edid_rows)} saída(s). Reconecta "
+                             "ou reinicia para aplicar.")
+        self.refresh_edid()
 
     def on_apply_sync(self):
         import socket

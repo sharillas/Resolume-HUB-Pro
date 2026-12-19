@@ -17,5 +17,6 @@ _*.ps1
 _*.log
 _*.txt
 _*.bat
+_*.json
 Claude outputs/
 subtest.spec

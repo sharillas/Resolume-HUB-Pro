@@ -1,8 +1,8 @@
 # UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 4, 0),
-    prodvers=(1, 0, 4, 0),
+    filevers=(1, 0, 5, 0),
+    prodvers=(1, 0, 5, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -17,12 +17,12 @@ VSVersionInfo(
         '040904B0',
         [StringStruct('CompanyName', 'sharillas'),
         StringStruct('FileDescription', 'Resolume HUB Pro'),
-        StringStruct('FileVersion', '1.0.4.0'),
+        StringStruct('FileVersion', '1.0.5.0'),
         StringStruct('InternalName', 'Resolume_HUB_Pro'),
         StringStruct('LegalCopyright', 'All Rights Reserved @ N.G.T - 2026'),
-        StringStruct('OriginalFilename', 'Resolume_HUB_Pro_v1.0.4.exe'),
+        StringStruct('OriginalFilename', 'Resolume_HUB_Pro_v1.0.5.exe'),
         StringStruct('ProductName', 'Resolume HUB Pro'),
-        StringStruct('ProductVersion', '1.0.4.0')])
+        StringStruct('ProductVersion', '1.0.5.0')])
       ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
